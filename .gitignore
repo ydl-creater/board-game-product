@@ -1,3 +1,5 @@
 .env
 .venv/
 __pycache__/
+data/live/
+.streamlit/secrets.toml

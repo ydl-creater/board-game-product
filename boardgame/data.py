@@ -90,21 +90,50 @@ def _split(value: object) -> list[str]:
     return [x.strip() for x in str(value).split("|") if x.strip()]
 
 
-@lru_cache(maxsize=1)
-def load_dataset() -> Dataset:
-    games = pd.read_csv(DATA_DIR / "boardgames.csv", encoding="utf-8-sig")
-    members = pd.read_csv(DATA_DIR / "members.csv", encoding="utf-8-sig")
-    interests = pd.read_csv(DATA_DIR / "interests.csv", encoding="utf-8-sig")
-    activities = pd.read_csv(DATA_DIR / "activities.csv", encoding="utf-8-sig")
-    checkins = pd.read_csv(DATA_DIR / "checkins.csv", encoding="utf-8-sig")
+INTEREST_COLUMNS = ["member_id", "game_id", "interest", "recorded_at"]
+MEMBER_COLUMNS = ["member_id", "name", "archetype", "role", "grade", "joined_week"]
+ACTIVITY_COLUMNS = ["activity_id", "date", "week_no", "theme", "game_id", "game_name", "location"]
+CHECKIN_COLUMNS = ["activity_id", "member_id"]
 
+
+@lru_cache(maxsize=1)
+def load_games() -> pd.DataFrame:
+    """读取并解析桌游元数据（演示与实操两套数据共用）。"""
+    games = pd.read_csv(DATA_DIR / "boardgames.csv", encoding="utf-8-sig")
     games["mechanism_list"] = games["mechanisms"].map(_split)
     games["category_list"] = games["categories"].map(_split)
     games["all_tags"] = games.apply(
         lambda r: r["mechanism_list"] + r["category_list"], axis=1
     )
-    games = games.set_index("game_id", drop=False)
-    members = members.set_index("member_id", drop=False)
+    return games.set_index("game_id", drop=False)
+
+
+@lru_cache(maxsize=1)
+def load_dataset() -> Dataset:
+    """演示数据集：data/ 下随仓库分发的 CSV，只读。"""
+    members = pd.read_csv(DATA_DIR / "members.csv", encoding="utf-8-sig")
+    interests = pd.read_csv(DATA_DIR / "interests.csv", encoding="utf-8-sig")
+    activities = pd.read_csv(DATA_DIR / "activities.csv", encoding="utf-8-sig")
+    checkins = pd.read_csv(DATA_DIR / "checkins.csv", encoding="utf-8-sig")
+    return build_dataset(load_games(), members, interests, activities, checkins)
+
+
+def build_dataset(
+    games: pd.DataFrame,
+    members: pd.DataFrame,
+    interests: pd.DataFrame,
+    activities: pd.DataFrame,
+    checkins: pd.DataFrame,
+) -> Dataset:
+    """把「游戏元数据 + 四张业务表」装配成分析用的 Dataset。
+
+    演示数据与实操数据都走这一条路径，保证两套数据的计算口径完全一致。
+    """
+    games = games.set_index("game_id", drop=False) if "game_id" in games.columns else games
+    members = members.set_index("member_id", drop=False) if "member_id" in members.columns else members
+    interests = interests.reindex(columns=INTEREST_COLUMNS)
+    activities = activities.reindex(columns=ACTIVITY_COLUMNS)
+    checkins = checkins.reindex(columns=CHECKIN_COLUMNS)
 
     mech_counts: dict[str, int] = {}
     cat_counts: dict[str, int] = {}
@@ -186,6 +215,19 @@ def load_dataset() -> Dataset:
         plays=plays,
         heat=heat,
         game_tags=game_tags,
+    )
+
+
+def build_live_dataset() -> Dataset:
+    """实操数据集：data/live/live.sqlite3 里的真实录入，游戏元数据与演示集共用。"""
+    from . import store  # 延迟导入，避免与 store 的字段定义互相依赖
+
+    return build_dataset(
+        load_games(),
+        store.members_frame(),
+        store.interests_frame(),
+        store.activities_frame(),
+        store.checkins_frame(),
     )
 
 

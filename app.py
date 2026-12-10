@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import json
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -27,7 +29,8 @@ from boardgame.charts import (
 from boardgame.config import (
     ARCHETYPE_COLORS, CLUB_NAME, REPO_URL, setup_matplotlib,
 )
-from boardgame.data import Dataset, load_dataset
+from boardgame.data import Dataset, build_live_dataset, load_dataset
+from boardgame import cloud, store
 
 st.set_page_config(
     page_title="桌游同好局 · 兴趣画像与同好匹配",
@@ -129,18 +132,43 @@ hr { border-color: var(--line); }
 st.markdown(CSS, unsafe_allow_html=True)
 
 
+DATA_MODES = {
+    "demo": "演示数据（课程案例）",
+    "live": "实操数据（真实录入）",
+}
+
+
 @st.cache_resource(show_spinner=False)
-def get_data() -> Dataset:
-    return load_dataset()
+def get_data(mode: str = "demo", version: int = 0, fingerprint: str = "") -> Dataset:
+    """按数据源装配 Dataset；version / fingerprint 用于实操库变化时让缓存失效。"""
+    return load_dataset() if mode == "demo" else build_live_dataset()
 
 
 @st.cache_data(show_spinner=False)
-def get_eval(holdout: int = 5):
-    return evaluate_recommender(load_dataset(), holdout=holdout)
+def get_eval(mode: str = "demo", version: int = 0, fingerprint: str = "",
+             holdout: int = 5):
+    return evaluate_recommender(
+        get_data(mode, version, fingerprint), holdout=holdout)
 
 
-ds = get_data()
-setup_matplotlib()
+def bump_live() -> None:
+    """实操库写入后：版本号 +1，清空数据与评估缓存。"""
+    st.session_state.live_version = st.session_state.get("live_version", 0) + 1
+    get_data.clear()
+    get_eval.clear()
+
+
+def live_mode() -> bool:
+    return st.session_state.get("data_mode", "demo") == "live"
+
+
+def maybe_auto_push() -> str | None:
+    """配置了 auto = true 时，写入后自动推送云端；返回错误信息（成功或未配置时 None）。"""
+    cfg = cloud.load_config()
+    if not cfg or not cfg.get("auto"):
+        return None
+    result = cloud.push(cfg)
+    return None if result["ok"] else result["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -150,10 +178,18 @@ if "extras" not in st.session_state:
     st.session_state.extras = {}
 if "page" not in st.session_state:
     st.session_state.page = "项目概览"
-if "user" not in st.session_state:
-    st.session_state.user = "M01"
+if "data_mode" not in st.session_state:
+    st.session_state.data_mode = "demo"
+if "live_version" not in st.session_state:
+    st.session_state.live_version = 0
 
-PAGES = ["项目概览", "兴趣录入", "兴趣画像", "同好匹配", "智能推荐", "桌游百科", "效果评估", "关于项目"]
+# 创建成员后希望自动切换身份：必须在侧边栏 selectbox 实例化之前改，
+# 否则 Streamlit 会忽略对已实例化 widget 的 session_state 赋值。
+if "_pending_user" in st.session_state:
+    st.session_state.user = st.session_state.pop("_pending_user")
+
+PAGES = ["项目概览", "兴趣录入", "兴趣画像", "同好匹配", "智能推荐",
+         "桌游百科", "效果评估", "数据管理", "关于项目"]
 
 
 def user_options() -> list[str]:
@@ -172,7 +208,8 @@ def extras_of(mid: str) -> dict[str, int]:
 
 
 def profile_of(mid: str):
-    return build_profile(ds, mid, extras_of(mid))
+    # 实操模式下不使用会话里的演示试算数据，避免两种口径混在一起
+    return build_profile(ds, mid, None if live_mode() else extras_of(mid))
 
 
 def game_label(row) -> str:
@@ -197,6 +234,23 @@ with st.sidebar:
         """,
         unsafe_allow_html=True,
     )
+
+    mode_key = st.radio(
+        "数据源", list(DATA_MODES), key="data_mode",
+        format_func=lambda k: DATA_MODES[k],
+        help="演示数据随仓库分发、只读；实操数据写入 data/live/live.sqlite3，"
+             "可导出、可同步云端，两者分开统计，互不覆盖。",
+    )
+    ds = get_data(mode_key, st.session_state.live_version,
+                  store.fingerprint() if mode_key == "live" else "demo")
+
+    if st.session_state.get("user") not in user_options():
+        if live_mode():
+            st.session_state.user = ds.member_ids[0] if ds.member_ids else "GUEST"
+        else:
+            st.session_state.user = "M01"
+
+    st.divider()
     page = st.radio("导航", PAGES, key="page", label_visibility="collapsed")
     st.divider()
 
@@ -206,14 +260,15 @@ with st.sidebar:
         format_func=user_label, label_visibility="collapsed",
     )
     if current_user == "GUEST":
-        st.markdown(
-            '<div class="small">访客没有历史记录，可去「兴趣录入」勾选 2-3 款游戏，'
-            '体验冷启动推荐与同好匹配。</div>',
-            unsafe_allow_html=True,
-        )
+        hint = ("访客录入只存在当前会话、不会写入实操库；"
+                "要正式采集请先在「数据管理」建成员。"
+                if live_mode() else
+                "访客没有历史记录，可去「兴趣录入」勾选 2-3 款游戏，"
+                "体验冷启动推荐与同好匹配。")
+        st.markdown(f'<div class="small">{hint}</div>', unsafe_allow_html=True)
     st.divider()
 
-    st.caption("社团数据")
+    st.caption("当前数据源规模")
     c1, c2 = st.columns(2)
     c1.metric("桌游", len(ds.games))
     c2.metric("成员", len(ds.members))
@@ -221,10 +276,21 @@ with st.sidebar:
     c3.metric("兴趣记录", len(ds.interests))
     c4.metric("活动", len(ds.activities))
 
+    if live_mode():
+        counts = store.counts()
+        st.markdown(
+            f'<div class="small">实操库：{counts["members"]} 人 / '
+            f'{counts["interests"]} 条兴趣 / {counts["activities"]} 场活动 / '
+            f'{counts["checkins"]} 条签到<br>'
+            f'最近写入：{store.last_updated() or "—"}<br>'
+            f'云端同步：{"已配置" if cloud.load_config() else "未配置（本地保存）"}</div>',
+            unsafe_allow_html=True,
+        )
+
     st.divider()
     st.markdown(
-        f'<div class="small">数据为课程演示集：桌游元数据按 BGG 公开资料整理，'
-        f'成员与兴趣记录为脱敏模拟数据。<br><br>'
+        f'<div class="small">演示数据为课程案例：桌游元数据按 BGG 公开资料整理，'
+        f'成员与兴趣记录为脱敏模拟数据；实操数据只保存在本机（或你配置的云端）。<br><br>'
         f'<a href="{REPO_URL}" target="_blank">GitHub 仓库 ↗</a></div>',
         unsafe_allow_html=True,
     )
@@ -233,6 +299,9 @@ with st.sidebar:
 # ---------------------------------------------------------------------------
 # 通用小组件
 # ---------------------------------------------------------------------------
+setup_matplotlib()
+
+
 def show_fig(fig: plt.Figure) -> None:
     st.pyplot(fig, width="stretch")
     plt.close(fig)
@@ -284,22 +353,28 @@ def page_overview() -> None:
         ["活动前兴趣录入", "兴趣画像", "余弦相似度匹配", "内容推荐", "可视化选品"],
     )
 
-    summary = club_summary(ds, {m: build_profile(ds, m) for m in ds.member_ids})
+    summary = (club_summary(ds, {m: build_profile(ds, m) for m in ds.member_ids})
+               if ds.member_ids else {"avg_top_sim": 0.0})
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("收录桌游", f"{len(ds.games)} 款", help="覆盖机制与类型两级标签")
-    m2.metric("活跃成员", f"{len(ds.members)} 人", help="含组织者、老成员与新人")
+    m2.metric("活跃成员", f"{len(ds.members)} 人", help="演示集 / 实操库按当前数据源统计")
     m3.metric("兴趣记录", f"{len(ds.interests)} 条", help="成员-游戏-兴趣程度-时间")
-    m4.metric("平均同好相似度", f"{summary['avg_top_sim']:.2f}",
+    m4.metric("平均同好相似度",
+              f"{summary['avg_top_sim']:.2f}" if ds.member_ids else "—",
               help="每位成员与其最相似成员余弦相似度的均值")
-    m5.metric("活动场次", f"{len(ds.activities)} 场", help="秋季学期每周一场")
+    m5.metric("活动场次", f"{len(ds.activities)} 场", help="按活动签到统计")
 
     st.write("")
     left, right = st.columns([1.18, 1.0])
     with left:
         st.subheader("活动参与趋势")
-        trend = weekly_trend(ds)
-        show_fig(activity_trend(trend))
-        st.caption("签到人数保持在 10 人上下；第 1 周迎新与第 10 周积分赛是明显高峰。")
+        trend = weekly_trend(ds) if not ds.activities.empty else pd.DataFrame()
+        if trend.empty:
+            empty_hint("还没有活动与签到数据。到「数据管理」新增活动并勾选签到后，"
+                       "这里会出现每周参与趋势。" if live_mode() else "暂无活动数据。")
+        else:
+            show_fig(activity_trend(trend))
+            st.caption("签到人数反映实际到场；第 1 周迎新与赛季中段积分赛通常是高峰。")
     with right:
         st.subheader("桌游热度排行")
         show_fig(popularity_bar(popularity_table(ds), top=12))
@@ -310,29 +385,35 @@ def page_overview() -> None:
     with c1:
         st.subheader("社团兴趣原型")
         counts = ds.members["archetype"].value_counts()
-        labels = counts.index.tolist()
-        show_fig(donut(labels, counts.values.tolist(), "成员构成",
-                       center_top=str(len(ds.members)), center_bottom="位成员"))
+        if counts.empty:
+            empty_hint("还没有成员，无法统计兴趣原型。")
+        else:
+            labels = counts.index.tolist()
+            show_fig(donut(labels, counts.values.tolist(), "成员构成",
+                           center_top=str(len(ds.members)), center_bottom="位成员"))
     with c2:
         st.subheader("最热机制 Top 8")
         counts = interest_tag_counts(ds).head(8)[::-1]
-        fig, ax = plt.subplots(figsize=(6.0, 4.0))
-        ax.barh(np.arange(len(counts)), counts.values, color="#8fbcb6",
-                edgecolor="white", height=0.66)
-        ax.set_yticks(np.arange(len(counts)))
-        ax.set_yticklabels(counts.index, fontsize=9)
-        for i, v in enumerate(counts.values):
-            ax.text(v + counts.max() * 0.02, i, f"{int(v)}", va="center",
-                    fontsize=8, color="#6b7c7a")
-        ax.set_xlim(0, counts.max() * 1.16)
-        ax.set_xlabel("兴趣加权次数", fontsize=9, color="#6b7c7a")
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
-        ax.tick_params(length=0, colors="#6b7c7a", labelsize=9)
-        ax.set_title("社团整体偏好（按机制）", loc="left", fontsize=12,
-                     color="#22302f", fontweight="bold", pad=10)
-        fig.tight_layout()
-        show_fig(fig)
+        if counts.empty:
+            empty_hint("还没有兴趣记录，无法统计机制偏好。")
+        else:
+            fig, ax = plt.subplots(figsize=(6.0, 4.0))
+            ax.barh(np.arange(len(counts)), counts.values, color="#8fbcb6",
+                    edgecolor="white", height=0.66)
+            ax.set_yticks(np.arange(len(counts)))
+            ax.set_yticklabels(counts.index, fontsize=9)
+            for i, v in enumerate(counts.values):
+                ax.text(v + counts.max() * 0.02, i, f"{int(v)}", va="center",
+                        fontsize=8, color="#6b7c7a")
+            ax.set_xlim(0, counts.max() * 1.16)
+            ax.set_xlabel("兴趣加权次数", fontsize=9, color="#6b7c7a")
+            for s in ("top", "right"):
+                ax.spines[s].set_visible(False)
+            ax.tick_params(length=0, colors="#6b7c7a", labelsize=9)
+            ax.set_title("社团整体偏好（按机制）", loc="left", fontsize=12,
+                         color="#22302f", fontweight="bold", pad=10)
+            fig.tight_layout()
+            show_fig(fig)
     with c3:
         st.subheader("本周选品建议")
         recent_games = set(
@@ -373,11 +454,45 @@ def page_overview() -> None:
 # 页面：兴趣录入
 # ---------------------------------------------------------------------------
 def page_input() -> None:
+    live = live_mode()
     hero(
         "活动前兴趣录入",
         "勾选你想玩的桌游并标注兴趣程度。提交后，画像、同好匹配和推荐会立即重算。",
-        ["改输入 → 重算 → 刷新结果", "结构化兴趣记录", "可下载 CSV"],
+        ["演示模式：会话内试算", "实操模式：写入本地库",
+         "改输入 → 重算 → 刷新结果"],
     )
+
+    if live:
+        if not ds.member_ids:
+            st.markdown(
+                '<div class="note">实操库还没有成员。先建一位真实成员，'
+                '之后所有录入都会持久保存到 <code>data/live/live.sqlite3</code>，'
+                '并与演示案例分开统计。</div>',
+                unsafe_allow_html=True,
+            )
+            st.write("")
+            with st.form("first_live_member"):
+                c1, c2, c3 = st.columns([1.4, 1.0, 1.0])
+                with c1:
+                    nm = st.text_input("姓名 / 昵称", placeholder="例如：张三")
+                with c2:
+                    arch = st.selectbox("兴趣原型", list(ARCHETYPE_COLORS))
+                with c3:
+                    grd = st.selectbox("年级", ["大一", "大二", "大三", "大四", "研究生", "—"])
+                submitted = st.form_submit_button("创建成员，开始录入", type="primary")
+            if submitted:
+                if not nm.strip():
+                    st.warning("请填写姓名或昵称。")
+                else:
+                    mid = store.add_member(nm, arch, "成员", grd, 1)
+                    bump_live()
+                    st.session_state["_pending_user"] = mid
+                    st.success(f"已创建实操成员 {nm}（{mid}）")
+                    st.rerun()
+            return
+        st.info("当前为**实操数据模式**：录入会写入本地数据库并参与统计；"
+                "演示案例仍完整保留在「演示数据」里，随时可切回对照。")
+
     p = profile_of(current_user)
     name = ds.member_name(current_user)
 
@@ -391,7 +506,7 @@ def page_input() -> None:
     left, right = st.columns([1.08, 1.0], gap="large")
 
     with left:
-        st.subheader("添加一款想玩的桌游")
+        st.subheader("添加一款想玩的桌游" if not live else "录入想玩的桌游（写入实操库）")
         games_sorted = ds.games.sort_values(["weight", "name_cn"])
         label_to_gid = {game_label(r): r.game_id for _, r in games_sorted.iterrows()}
         with st.form("add_interest", clear_on_submit=True):
@@ -402,11 +517,26 @@ def page_input() -> None:
             )
             level = st.slider("兴趣程度", 1, 5, 4,
                               help="1 = 可以一试，5 = 非常想玩。会作为画像向量的权重。")
-            submitted = st.form_submit_button("加入兴趣清单", type="primary",
-                                              width="stretch")
+            submitted = st.form_submit_button(
+                "写入实操库" if live else "加入兴趣清单",
+                type="primary", width="stretch",
+            )
         if submitted:
             if not picked:
                 st.warning("先选择至少一款桌游。")
+            elif live:
+                if current_user == "GUEST":
+                    st.warning("实操模式下访客不落库。请先在「数据管理」创建成员，"
+                               "再回到这里录入。")
+                else:
+                    n = store.add_interests(
+                        current_user, {label_to_gid[lab]: level for lab in picked})
+                    bump_live()
+                    err = maybe_auto_push()
+                    st.toast(f"已写入实操库 {n} 条记录。")
+                    if err:
+                        st.warning(f"已保存到本地，但云端推送失败：{err}")
+                    st.rerun()
             else:
                 bucket = st.session_state.extras.setdefault(current_user, {})
                 for lab in picked:
@@ -414,36 +544,77 @@ def page_input() -> None:
                 st.toast(f"已加入 {len(picked)} 款，画像与推荐已重算。")
                 st.rerun()
 
-        st.markdown("##### 本次录入清单")
-        extras = extras_of(current_user)
-        if extras:
-            rows = []
-            for gid, lv in extras.items():
-                g = ds.games.loc[gid]
-                rows.append({
-                    "游戏": g["name_cn"],
-                    "兴趣": "★" * int(lv) + "☆" * (5 - int(lv)),
-                    "复杂度": g["weight"],
-                    "时长(分钟)": int(g["play_time"]),
-                })
-            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        if live and current_user != "GUEST":
+            st.markdown("##### 我在实操库里的记录")
+            mine = ds.member_interests(current_user)
+            if mine.empty:
+                empty_hint("实操库里还没有你的记录。选择桌游后点击「写入实操库」。")
+            else:
+                show = mine.merge(
+                    ds.games[["game_id", "name_cn"]].reset_index(drop=True),
+                    on="game_id")
+                show = show[["game_id", "name_cn", "interest", "recorded_at"]]
+                show.columns = ["game_id", "游戏", "兴趣", "录入时间"]
+                show["兴趣"] = show["兴趣"].map(
+                    lambda v: "★" * int(v) + "☆" * (5 - int(v)))
+                st.dataframe(show.drop(columns=["game_id"]), hide_index=True,
+                             width="stretch")
 
-            remove_labels = {f"{ds.games.loc[g, 'name_cn']}": g for g in extras}
-            rm = st.multiselect("选择要移除的游戏", list(remove_labels),
-                                label_visibility="collapsed")
-            if st.button("移除所选", width="stretch"):
-                for lab in rm:
-                    extras.pop(remove_labels[lab], None)
-                st.session_state.extras[current_user] = extras
-                st.rerun()
-            if st.button("清空本次录入", width="stretch"):
-                st.session_state.extras[current_user] = {}
-                st.rerun()
+                remove = st.multiselect(
+                    "选择要删除的记录", show["游戏"] + " · " + show["录入时间"],
+                    label_visibility="collapsed")
+                if st.button("删除所选记录", width="stretch") and remove:
+                    labels = (show["游戏"] + " · " + show["录入时间"]).tolist()
+                    for lab in remove:
+                        row = show.iloc[labels.index(lab)]
+                        store.delete_interest(current_user, row["game_id"])
+                    bump_live()
+                    maybe_auto_push()
+                    st.rerun()
+                if st.button("清空我的实操记录", width="stretch"):
+                    store.clear_interests(current_user)
+                    bump_live()
+                    maybe_auto_push()
+                    st.rerun()
+                st.download_button(
+                    "下载我的实操记录 CSV",
+                    show.drop(columns=["game_id"]).to_csv(
+                        index=False).encode("utf-8-sig"),
+                    file_name=f"live_interests_{current_user}.csv",
+                    mime="text/csv", width="stretch",
+                )
         else:
-            empty_hint("还没有本次录入。选择几款游戏后点击「加入兴趣清单」。"
-                       + ("访客需要至少 3 款才能形成稳定画像。" if current_user == "GUEST" else ""))
+            st.markdown("##### 本次录入清单" if not live else "本次试算清单（不落库）")
+            extras = extras_of(current_user)
+            if extras:
+                rows = []
+                for gid, lv in extras.items():
+                    g = ds.games.loc[gid]
+                    rows.append({
+                        "游戏": g["name_cn"],
+                        "兴趣": "★" * int(lv) + "☆" * (5 - int(lv)),
+                        "复杂度": g["weight"],
+                        "时长(分钟)": int(g["play_time"]),
+                    })
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-        if p.count:
+                remove_labels = {f"{ds.games.loc[g, 'name_cn']}": g for g in extras}
+                rm = st.multiselect("选择要移除的游戏", list(remove_labels),
+                                    label_visibility="collapsed")
+                if st.button("移除所选", width="stretch"):
+                    for lab in rm:
+                        extras.pop(remove_labels[lab], None)
+                    st.session_state.extras[current_user] = extras
+                    st.rerun()
+                if st.button("清空本次录入", width="stretch"):
+                    st.session_state.extras[current_user] = {}
+                    st.rerun()
+            elif not (live and current_user == "GUEST"):
+                empty_hint("还没有本次录入。选择几款游戏后点击「加入兴趣清单」。"
+                           + ("访客需要至少 3 款才能形成稳定画像。"
+                              if current_user == "GUEST" else ""))
+
+        if p.count and not (live and current_user != "GUEST"):
             st.download_button(
                 "下载当前兴趣清单 CSV",
                 p.interests.to_csv(index=False).encode("utf-8-sig"),
@@ -587,8 +758,16 @@ def page_match() -> None:
     if p.count == 0:
         empty_hint("还没有兴趣记录。先到「兴趣录入」勾选几款桌游，再来找同好。")
         return
+    if len(ds.members) < 2:
+        empty_hint("实操库里目前只有你一位成员，暂时没有可匹配的同好。"
+                   "到「数据管理」再添加几位成员和他们的兴趣后，这里就会出现排序。"
+                   if live_mode() else "成员不足 2 人，无法计算同好相似度。")
+        return
 
     matches = similarity_to_members(ds, p.vec, exclude=current_user)
+    if matches.empty:
+        empty_hint("当前数据下没有可匹配的其他成员。")
+        return
     if current_user == "GUEST":
         st.info("访客只有少量输入，匹配结果方差较大——这正是冷启动的真实样子。"
                 "补到 5 款以上，排序会明显稳定。")
@@ -830,12 +1009,25 @@ def page_encyclopedia() -> None:
 def page_eval() -> None:
     hero(
         "效果评估",
-        "用时间留出法离线评估推荐效果：每位成员最近 5 条兴趣做测试集，其余做训练集。",
+        "用时间留出法离线评估推荐效果：每位成员最近 5 条兴趣做测试集，其余做训练集。"
+        + ("当前评估的是实操库数据。" if live_mode() else "当前评估的是课程演示数据。"),
         ["P@5 ≥ 0.4", "R@5 ≥ 0.3", "NDCG@5 ≥ 0.35", "对比热度榜基线"],
     )
-    ev = get_eval(5)
+    ev = get_eval(st.session_state.data_mode, st.session_state.live_version,
+                  store.fingerprint() if live_mode() else "demo", 5)
     if ev.summary.empty:
-        st.warning("有效评估样本不足。")
+        if live_mode():
+            st.warning(
+                "实操数据还不足以做离线评估：留出法要求每位成员至少有 8 条"
+                "带录入时间的兴趣记录，且评估按成员逐人计算。"
+                "继续在「兴趣录入」积累数据后，这里会自动出现指标；"
+                "也可以切回「演示数据」查看完整评估示例。"
+            )
+            counts = store.counts()
+            st.caption(f"当前实操库：{counts['members']} 位成员、"
+                       f"{counts['interests']} 条兴趣记录。")
+        else:
+            st.warning("有效评估样本不足。")
         return
     targets = {"P@5": 0.4, "R@5": 0.3, "NDCG@5": 0.35}
     s = ev.summary
@@ -860,11 +1052,14 @@ def page_eval() -> None:
     with right:
         st.subheader("相似度分布")
         ids = ds.member_ids
-        mat = similarity_matrix(ds, ids)
-        iu = np.triu_indices(len(ids), k=1)
-        show_fig(similarity_hist(mat[iu]))
-        st.caption(f"本次数据中成员两两相似度均值约 {mat[iu].mean():.2f}，说明兴趣有结构但不过度同质；"
-                   "如果所有人都高度相似，同好匹配就失去意义了。")
+        if len(ids) >= 2:
+            mat = similarity_matrix(ds, ids)
+            iu = np.triu_indices(len(ids), k=1)
+            show_fig(similarity_hist(mat[iu]))
+            st.caption(f"本次数据中成员两两相似度均值约 {mat[iu].mean():.2f}，说明兴趣有结构但不过度同质；"
+                       "如果所有人都高度相似，同好匹配就失去意义了。")
+        else:
+            empty_hint("成员不足 2 人，无法计算两两相似度分布。")
 
     st.subheader("指标明细")
     metric_table = s.copy()
@@ -913,6 +1108,406 @@ def page_eval() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 页面：数据管理
+# ---------------------------------------------------------------------------
+def page_data() -> None:
+    hero(
+        "数据管理",
+        "演示案例与实操记录分开存放：演示数据只读、随仓库分发；实操数据写入本机 SQLite，"
+        "可导出备份、可同步到云端，两者统计口径一致、互不覆盖。",
+        ["演示 / 实操分层", "实操库增删改", "JSON 备份", "Supabase 云同步"],
+    )
+
+    demo = load_dataset()
+    lc = store.counts()
+    st.subheader("两套数据的分层")
+    st.dataframe(
+        pd.DataFrame([
+            {"数据": "桌游元数据", "演示数据": f"{len(demo.games)} 款",
+             "实操数据": f"{len(demo.games)} 款（共用同一份）",
+             "存放位置": "data/boardgames.csv"},
+            {"数据": "成员", "演示数据": f"{len(demo.members)} 人",
+             "实操数据": f"{lc['members']} 人", "存放位置": "data/live/live.sqlite3"},
+            {"数据": "兴趣记录", "演示数据": f"{len(demo.interests)} 条",
+             "实操数据": f"{lc['interests']} 条", "存放位置": "data/live/live.sqlite3"},
+            {"数据": "活动", "演示数据": f"{len(demo.activities)} 场",
+             "实操数据": f"{lc['activities']} 场", "存放位置": "data/live/live.sqlite3"},
+            {"数据": "签到", "演示数据": f"{len(demo.checkins)} 条",
+             "实操数据": f"{lc['checkins']} 条", "存放位置": "data/live/live.sqlite3"},
+        ]),
+        hide_index=True, width="stretch",
+    )
+    st.caption("实操库路径只在本机存在，已写入 .gitignore；"
+               "需要在多台设备间共享时，用下面的「云端同步」或 JSON 快照。")
+
+    tab_member, tab_interest, tab_activity, tab_cloud, tab_danger = st.tabs(
+        ["实操成员", "实操兴趣", "活动与签到", "云同步与备份", "清空实操数据"])
+
+    # ---------------- 成员 ----------------
+    with tab_member:
+        left, right = st.columns([1.0, 1.15], gap="large")
+        with left:
+            st.markdown("##### 新增实操成员")
+            with st.form("live_member_add", clear_on_submit=True):
+                nm = st.text_input("姓名 / 昵称", placeholder="例如：张三")
+                c1, c2 = st.columns(2)
+                with c1:
+                    arch = st.selectbox("兴趣原型", list(ARCHETYPE_COLORS))
+                    grade = st.selectbox("年级", ["大一", "大二", "大三", "大四", "研究生", "—"])
+                with c2:
+                    role = st.selectbox("社团角色", ["成员", "老成员", "组织者", "新人"])
+                    week = st.number_input("加入周次", 1, 30, 1)
+                if st.form_submit_button("创建成员", type="primary", width="stretch"):
+                    if not nm.strip():
+                        st.warning("请填写姓名或昵称。")
+                    else:
+                        mid = store.add_member(nm, arch, role, grade, int(week))
+                        bump_live()
+                        st.session_state["_pending_user"] = mid
+                        err = maybe_auto_push()
+                        st.success(f"已创建 {nm}（{mid}）")
+                        if err:
+                            st.warning(f"本地已保存，云端推送失败：{err}")
+                        st.rerun()
+
+            st.markdown("##### 修改成员信息")
+            members = store.members_frame()
+            if members.empty:
+                st.caption("还没有成员。")
+            else:
+                labels = {f"{r['member_id']} · {r['name']}": r["member_id"]
+                          for _, r in members.iterrows()}
+                pick = st.selectbox("选择成员", list(labels), key="dm_edit_member")
+                row = members[members["member_id"] == labels[pick]].iloc[0]
+                with st.form("live_member_edit"):
+                    new_name = st.text_input("姓名 / 昵称", value=str(row["name"]))
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        new_arch = st.selectbox(
+                            "兴趣原型", list(ARCHETYPE_COLORS),
+                            index=list(ARCHETYPE_COLORS).index(row["archetype"])
+                            if row["archetype"] in ARCHETYPE_COLORS else 0)
+                        new_role = st.selectbox(
+                            "社团角色", ["成员", "老成员", "组织者", "新人"],
+                            index=["成员", "老成员", "组织者", "新人"].index(row["role"])
+                            if row["role"] in ["成员", "老成员", "组织者", "新人"] else 0)
+                    with c2:
+                        new_grade = st.selectbox(
+                            "年级", ["大一", "大二", "大三", "大四", "研究生", "—"],
+                            index=["大一", "大二", "大三", "大四", "研究生", "—"].index(row["grade"])
+                            if row["grade"] in ["大一", "大二", "大三", "大四", "研究生", "—"] else 5)
+                        new_week = st.number_input(
+                            "加入周次", 1, 30, int(row["joined_week"]))
+                    if st.form_submit_button("保存修改", width="stretch"):
+                        store.update_member(
+                            labels[pick], name=new_name.strip() or str(row["name"]),
+                            archetype=new_arch, role=new_role, grade=new_grade,
+                            joined_week=int(new_week))
+                        bump_live()
+                        maybe_auto_push()
+                        st.rerun()
+
+        with right:
+            st.markdown("##### 实操成员一览")
+            members = store.members_frame()
+            if members.empty:
+                empty_hint("实操库还没有成员。先在左侧创建，再到「兴趣录入」采集兴趣。")
+            else:
+                inter = store.interests_frame()
+                agg = inter.groupby("member_id").size().rename("兴趣记录")
+                show = members.merge(agg, left_on="member_id", right_index=True,
+                                     how="left").fillna({"兴趣记录": 0})
+                show["兴趣记录"] = show["兴趣记录"].astype(int)
+                show.columns = ["成员ID", "姓名", "原型", "角色", "年级", "加入周次", "兴趣记录"]
+                st.dataframe(show, hide_index=True, width="stretch", height=320)
+
+                st.markdown("##### 删除成员")
+                labels = {f"{r['member_id']} · {r['name']}": r["member_id"]
+                          for _, r in members.iterrows()}
+                drop = st.multiselect("选择要删除的成员（连带其兴趣与签到）",
+                                      list(labels), key="dm_drop_member")
+                if st.button("确认删除所选成员", width="stretch") and drop:
+                    for lab in drop:
+                        store.delete_member(labels[lab])
+                    bump_live()
+                    maybe_auto_push()
+                    st.rerun()
+
+    # ---------------- 兴趣 ----------------
+    with tab_interest:
+        members = store.members_frame()
+        if members.empty:
+            empty_hint("先创建实操成员，再录入兴趣。")
+        else:
+            member_labels = {f"{r['member_id']} · {r['name']}": r["member_id"]
+                             for _, r in members.iterrows()}
+            left, right = st.columns([1.0, 1.2], gap="large")
+            with left:
+                st.markdown("##### 代录 / 补录兴趣")
+                target = st.selectbox("成员", list(member_labels), key="dm_target")
+                games_sorted = ds.games.sort_values(["weight", "name_cn"])
+                label_to_gid = {game_label(r): r.game_id
+                                for _, r in games_sorted.iterrows()}
+                with st.form("live_interest_add", clear_on_submit=True):
+                    picked = st.multiselect("桌游（可搜索）", list(label_to_gid))
+                    level = st.slider("兴趣程度", 1, 5, 4)
+                    if st.form_submit_button("写入实操库", type="primary",
+                                             width="stretch"):
+                        if not picked:
+                            st.warning("请至少选择一款桌游。")
+                        else:
+                            n = store.add_interests(
+                                member_labels[target],
+                                {label_to_gid[x]: level for x in picked})
+                            bump_live()
+                            err = maybe_auto_push()
+                            st.success(f"已写入 {n} 条记录。")
+                            if err:
+                                st.warning(f"本地已保存，云端推送失败：{err}")
+                            st.rerun()
+
+                st.markdown("##### 删除记录")
+                inter = store.interests_frame()
+                if not inter.empty:
+                    merged = inter.merge(members[["member_id", "name"]], on="member_id")
+                    merged = merged.merge(
+                        ds.games[["game_id", "name_cn"]].reset_index(drop=True),
+                        on="game_id", how="left")
+                    merged["label"] = (merged["name"] + " · "
+                                       + merged["name_cn"].fillna(merged["game_id"])
+                                       + " · " + merged["recorded_at"])
+                    drop = st.multiselect("选择要删除的兴趣记录", merged["label"],
+                                          key="dm_drop_interest")
+                    if st.button("删除所选记录", width="stretch") and drop:
+                        for _, r in merged[merged["label"].isin(drop)].iterrows():
+                            store.delete_interest(r["member_id"], r["game_id"])
+                        bump_live()
+                        maybe_auto_push()
+                        st.rerun()
+
+            with right:
+                st.markdown("##### 全部实操兴趣记录")
+                inter = store.interests_frame()
+                if inter.empty:
+                    empty_hint("还没有实操兴趣记录。")
+                else:
+                    merged = inter.merge(members[["member_id", "name"]], on="member_id")
+                    merged = merged.merge(
+                        ds.games[["game_id", "name_cn"]].reset_index(drop=True),
+                        on="game_id", how="left")
+                    merged["兴趣程度"] = merged["interest"].map(
+                        lambda v: "★" * int(v) + "☆" * (5 - int(v)))
+                    show = merged[["member_id", "name", "name_cn", "interest",
+                                   "recorded_at"]]
+                    show.columns = ["成员ID", "姓名", "桌游", "兴趣", "录入时间"]
+                    st.dataframe(show.sort_values("录入时间", ascending=False),
+                                 hide_index=True, width="stretch", height=420)
+                    st.download_button(
+                        "下载全部实操兴趣 CSV",
+                        show.to_csv(index=False).encode("utf-8-sig"),
+                        file_name="live_interests.csv", mime="text/csv")
+
+    # ---------------- 活动与签到 ----------------
+    with tab_activity:
+        members = store.members_frame()
+        left, right = st.columns([1.0, 1.2], gap="large")
+        with left:
+            st.markdown("##### 新增活动")
+            with st.form("live_activity_add", clear_on_submit=True):
+                d = st.date_input("日期")
+                theme = st.text_input("主题", placeholder="例如：周三常规局")
+                game_options = {f"{r['name_cn']}": r["game_id"]
+                                for _, r in ds.games.sort_values("name_cn").iterrows()}
+                game_pick = st.selectbox("当场游戏（可选）", ["—"] + list(game_options))
+                loc = st.text_input("地点", placeholder="例如：学生活动中心 302")
+                if st.form_submit_button("创建活动", type="primary", width="stretch"):
+                    gid = None if game_pick == "—" else game_options[game_pick]
+                    aid = store.add_activity(
+                        d.isoformat(), theme.strip() or "常规活动", gid,
+                        None if gid is None else game_pick, loc.strip())
+                    bump_live()
+                    err = maybe_auto_push()
+                    st.success(f"已创建活动 {aid}")
+                    if err:
+                        st.warning(f"本地已保存，云端推送失败：{err}")
+                    st.rerun()
+
+            st.markdown("##### 登记签到")
+            acts = store.activities_frame()
+            if acts.empty or members.empty:
+                st.caption("先创建活动和成员，才能登记签到。")
+            else:
+                act_labels = {
+                    f"{r['activity_id']} · {r['date']} · {r['theme']}": r["activity_id"]
+                    for _, r in acts.sort_values("date", ascending=False).iterrows()}
+                act_pick = st.selectbox("活动", list(act_labels), key="dm_act")
+                aid = act_labels[act_pick]
+                member_labels = {
+                    f"{r['member_id']} · {r['name']}": r["member_id"]
+                    for _, r in members.iterrows()}
+                checkins = store.checkins_frame()
+                current = checkins[checkins["activity_id"] == aid]["member_id"].tolist()
+                default = [lab for lab, mid in member_labels.items()
+                           if mid in current]
+                chosen = st.multiselect("到场成员", list(member_labels), default=default,
+                                        key=f"dm_checkin_{aid}")
+                if st.button("保存签到", type="primary", width="stretch"):
+                    store.set_checkins(
+                        aid, [member_labels[x] for x in chosen])
+                    bump_live()
+                    maybe_auto_push()
+                    st.rerun()
+
+        with right:
+            st.markdown("##### 实操活动一览")
+            acts = store.activities_frame()
+            if acts.empty:
+                empty_hint("还没有实操活动。")
+            else:
+                checkins = store.checkins_frame()
+                agg = checkins.groupby("activity_id").size().rename("签到人数")
+                show = acts.merge(agg, left_on="activity_id", right_index=True,
+                                  how="left").fillna({"签到人数": 0})
+                show["签到人数"] = show["签到人数"].astype(int)
+                show = show[["activity_id", "date", "week_no", "theme",
+                             "game_name", "location", "签到人数"]]
+                show.columns = ["活动ID", "日期", "周次", "主题", "游戏", "地点", "签到人数"]
+                st.dataframe(show, hide_index=True, width="stretch", height=320)
+
+                drop = st.multiselect("删除活动（连带签到）",
+                                      acts["activity_id"] + " · " + acts["theme"],
+                                      key="dm_drop_activity")
+                if st.button("确认删除所选活动", width="stretch") and drop:
+                    for lab in drop:
+                        store.delete_activity(lab.split(" · ")[0])
+                    bump_live()
+                    maybe_auto_push()
+                    st.rerun()
+                st.download_button(
+                    "下载实操活动与签到 CSV",
+                    show.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="live_activities.csv", mime="text/csv")
+
+    # ---------------- 云同步与备份 ----------------
+    with tab_cloud:
+        cfg = cloud.load_config()
+        st.markdown("##### 同步状态")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("云端配置", "已配置" if cfg else "未配置")
+        c2.metric("本地最近写入", store.last_updated() or "—")
+        c3.metric("实操记录", f"{lc['members']} 人 / {lc['interests']} 条兴趣")
+        if cfg:
+            st.caption(f"目标：{cfg['url']} · 表 {cfg['table']} · "
+                       f"自动推送 {'开' if cfg['auto'] else '关'}")
+
+        b1, b2, b3 = st.columns(3)
+        with b1:
+            if st.button("测试连接", width="stretch"):
+                res = cloud.test_connection(cfg)
+                (st.success if res["ok"] else st.error)(res["message"])
+        with b2:
+            if st.button("推送本地 → 云端", type="primary", width="stretch"):
+                if not cfg:
+                    st.error("先按下方说明配置 .streamlit/secrets.toml。")
+                else:
+                    res = cloud.push(cfg)
+                    (st.success if res["ok"] else st.error)(res["message"])
+        with b3:
+            confirm = st.checkbox("我确认用云端覆盖本地", key="dm_pull_confirm")
+            if st.button("拉取云端 → 本地", width="stretch"):
+                if not cfg:
+                    st.error("先按下方说明配置 .streamlit/secrets.toml。")
+                elif not confirm:
+                    st.warning("请先勾选「我确认用云端覆盖本地」。")
+                else:
+                    res = cloud.pull(cfg)
+                    if res["ok"]:
+                        bump_live()
+                        st.success(res["message"])
+                        st.rerun()
+                    else:
+                        st.error(res["message"])
+
+        st.divider()
+        st.markdown("##### JSON 快照（无需云服务，可放网盘/U 盘）")
+        d1, d2 = st.columns(2)
+        with d1:
+            st.download_button(
+                "导出实操数据快照 JSON",
+                store.snapshot_json().encode("utf-8"),
+                file_name="boardgame_live_snapshot.json",
+                mime="application/json", width="stretch",
+            )
+        with d2:
+            upload = st.file_uploader("导入快照 JSON（覆盖本地）", type=["json"],
+                                      key="dm_snapshot")
+            if upload is not None and st.button("导入并覆盖本地", width="stretch"):
+                try:
+                    data = json.loads(upload.read().decode("utf-8"))
+                    counts = store.import_snapshot(data, replace=True)
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"导入失败：{exc}")
+                else:
+                    bump_live()
+                    st.success(f"已导入：{counts}")
+                    st.rerun()
+
+        with st.expander("如何配置 Supabase 云同步（5 分钟）"):
+            st.markdown(
+                """
+1. 打开 [supabase.com](https://supabase.com) 注册并新建一个免费项目；
+2. 在 **SQL Editor** 里执行：
+
+```sql
+create table if not exists boardgame_sync (
+  id text primary key,
+  payload jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table boardgame_sync enable row level security;
+create policy "read" on boardgame_sync for select using (true);
+create policy "insert" on boardgame_sync for insert with check (true);
+create policy "update" on boardgame_sync for update using (true);
+```
+
+3. 在 **Project Settings → API** 复制 `Project URL` 和 `anon public` key；
+4. 在项目根目录新建 `.streamlit/secrets.toml`（本文件已被 `.gitignore` 忽略）：
+
+```toml
+[cloud]
+url = "https://你的项目.supabase.co"
+key = "你的 anon key"
+table = "boardgame_sync"
+auto = false        # 改成 true 则每次写入后自动推送
+```
+
+5. 重启 `streamlit run app.py`，回到本页点「测试连接」→「推送」。
+
+> 说明：这是「整份快照 + 最后写入覆盖」的同步方式，适合一人维护、多人查看的场景。
+> 多人同时录入时，后推送的会覆盖先推送的；真要做多人协作，应换成行级写入的数据库。
+> `anon key` 会随请求发出，请勿把 `secrets.toml` 提交到仓库；课程演示结束后建议轮换密钥。
+"""
+            )
+
+    # ---------------- 清空 ----------------
+    with tab_danger:
+        st.markdown("##### 清空实操数据")
+        st.warning("只会清空 `data/live/live.sqlite3` 里的实操记录，"
+                   "不会影响随仓库分发的演示数据。操作不可撤销，请先导出快照。")
+        if not live_mode():
+            st.caption("当前处于演示数据模式，清空后需要切到「实操数据」才能看到变化。")
+        phrase = st.text_input('输入「清空实操数据」以确认', key="dm_confirm_clear")
+        if st.button("清空", type="primary", width="stretch"):
+            if phrase.strip() != "清空实操数据":
+                st.warning("确认文字不匹配，未执行。")
+            else:
+                store.clear_all()
+                bump_live()
+                st.success("实操数据已清空。")
+                st.rerun()
+
+
+# ---------------------------------------------------------------------------
 # 页面：关于项目
 # ---------------------------------------------------------------------------
 def page_about() -> None:
@@ -945,7 +1540,8 @@ def page_about() -> None:
             "- Python + pandas + NumPy\n"
             "- 基于内容的推荐（余弦相似度）\n"
             "- Streamlit + matplotlib\n"
-            "- CSV 落盘，零部署成本"
+            "- 演示数据 CSV / 实操数据 SQLite\n"
+            "- 可选 Supabase 云端同步"
         )
 
     st.subheader("数据说明")
@@ -954,15 +1550,18 @@ def page_about() -> None:
 | 数据集 | 字段 | 规模 |
 |---|---|---|
 | 桌游元数据 | 名称 / 机制 / 类型 / 复杂度 / 人数 / 时长 / 评分 | {len(ds.games)} 款 |
-| 成员信息 | 成员ID / 昵称 / 兴趣原型 / 身份 | {len(ds.members)} 人 |
-| 兴趣记录 | 成员ID / 游戏ID / 兴趣程度 / 录入时间 | {len(ds.interests)} 条 |
-| 活动记录 | 活动ID / 日期 / 游戏 / 地点 | {len(ds.activities)} 场 |
-| 签到记录 | 活动ID / 成员ID | {len(ds.checkins)} 条 |
+| 成员信息 | 成员ID / 昵称 / 兴趣原型 / 身份 | 演示 {len(load_dataset().members)} 人 |
+| 兴趣记录 | 成员ID / 游戏ID / 兴趣程度 / 录入时间 | 演示 {len(load_dataset().interests)} 条 |
+| 活动记录 | 活动ID / 日期 / 游戏 / 地点 | 演示 {len(load_dataset().activities)} 场 |
+| 签到记录 | 活动ID / 成员ID | 演示 {len(load_dataset().checkins)} 条 |
 
 - 桌游元数据按 BoardGameGeek 公开资料整理，评分为近似值，用于离线演示；
-- 成员、兴趣与活动为**脱敏模拟数据**，按「偏好原型 + 噪声」生成，不含真实个人信息；
-- 生成脚本 `scripts/build_dataset.py` 固定随机种子，结果可复现；
-- 后续接入 BGG XML API 时，只需按同样字段落盘，分析与可视化代码无需改动。
+- 演示成员、兴趣与活动为**脱敏模拟数据**，按「偏好原型 + 噪声」生成，不含真实个人信息；
+- **演示数据与实操数据分层**：演示数据是随仓库分发的只读 CSV；实操数据写入
+  `data/live/live.sqlite3`（已 gitignore），可以在「数据管理」里增删改、导出 JSON，
+  或同步到 Supabase；
+- 两套数据共用同一套游戏元数据与同一套计算口径，因此指标可以直接对照；
+- 生成脚本 `scripts/build_dataset.py` 固定随机种子，演示数据结果可复现。
 """
     )
 
@@ -1004,6 +1603,7 @@ PAGE_FUNCS = {
     "智能推荐": page_recommend,
     "桌游百科": page_encyclopedia,
     "效果评估": page_eval,
+    "数据管理": page_data,
     "关于项目": page_about,
 }
 
