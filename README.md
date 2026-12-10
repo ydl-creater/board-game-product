@@ -567,6 +567,61 @@ streamlit run app.py --server.port 8502
 
 A：Repository 选本仓库，Branch 选 `main`，Main file path 填 `app.py`。不配置云端也能跑；需要持久化实操数据时，在 Streamlit Cloud 的 **Secrets** 里粘贴与 `.streamlit/secrets.toml` 相同的 `[cloud]` 配置。
 
+### 8.7 在别人的电脑上使用
+
+「别人的电脑」分三种情况，操作完全不同，先想清楚要哪一种：
+
+#### A. 对方只是用浏览器打开你电脑上的服务（最省事，适合现场演示）
+
+1. 你这边正常运行应用，**不要**加 `--server.address 127.0.0.1`；
+2. 确认两台设备连同一个 Wi-Fi / 局域网；
+3. 把你启动日志里的 `Network URL`（形如 `http://192.168.1.23:8501`）发给对方；
+4. 对方在浏览器地址栏输入这个地址即可，不需要装 Python、不需要克隆仓库；
+5. 第一次连接时 Windows 可能弹「防火墙已阻止」，选「允许访问」（专用网络）即可。
+
+注意事项：
+
+- 对方看到的是**你电脑上的同一份数据**，包括实操库；他们要录入，数据也写进你的 `data/live/live.sqlite3`；
+- 你的电脑关机、休眠或关掉终端，对方立刻断线；
+- 想跨公网（不在同一 Wi-Fi）访问，需要内网穿透工具（Cloudflare Tunnel、ngrok），配置和安全性都要额外处理，课程演示不建议折腾；
+- 不想让同网段的人看到数据，启动时加 `--server.address 127.0.0.1`，这样只有本机能打开。
+
+#### B. 对方在自己电脑上跑一份（两边数据各自独立）
+
+对方需要装 **Python 3.11 或更高版本**（本项目在 3.13.15 上验证），然后：
+
+```bash
+git clone https://github.com/ydl-creater/board-game-product.git
+cd board-game-product
+
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+浏览器打开 `http://localhost:8501` 即可，后续步骤与第 8.5 节完全一样。
+
+关键差别：
+
+- **演示数据随仓库自带**，克隆完就能看到 68 款桌游、28 位成员、311 条兴趣，不需要额外导入；
+- **实操库不会跟着仓库走**：`data/live/` 被 `.gitignore` 忽略，对方打开时实操模式是空的，需要自己建成员；
+- 想共享实操数据，有两条路：你导出 JSON 快照发给对方，让对方在「数据管理 → 云同步与备份」里导入；或者双方配置**同一个** Supabase 项目；
+- 对方网络能正常访问 github.com 的话，直接 `git clone` 就行，不需要本机用过的「IP + Host 头」那种绕过方式。
+
+#### C. 部署到 Streamlit Community Cloud（想让任何人随时打开链接）
+
+- 入口按上一节填：Repository 选本仓库、Branch `main`、Main file path `app.py`；
+- 云端文件系统是**临时**的，应用重启或重新部署会清空 `data/live/`，所以必须配置 `[cloud]` 用 Supabase 持久化，否则每次重启实操数据都归零；
+- `anon key` 只放在 Streamlit Cloud 的 **Secrets** 里，不要写进代码、不要提交到仓库；
+- 云端是公网可访问的，如果只是课程演示，建议降低数据敏感度，演示结束后轮换密钥。
+
+一句话总结：**只想让人看/一起录 → 发 `Network URL`；想让对方自己独立使用 → 装环境克隆仓库；想长期给别人用 → 部署加云同步。**
+
 ## 9. 目录结构
 
 ```text
