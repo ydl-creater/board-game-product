@@ -50,7 +50,7 @@
 | `data/checkins.csv` | 129 条 | 活动签到（成员 × 活动） |
 
 - **桌游元数据**按 BoardGameGeek 公开资料整理，评分为近似值，仅用于课程演示；
-- **成员、兴趣、签到为模拟数据**，不含任何真实个人信息。生成逻辑是「每位成员先有一个兴趣原型，再随机偏爱 2 个标签」，让数据保留可解释的结构，而不是纯随机噪声；
+- **成员、兴趣、签到为模拟数据**，不含任何真实个人信息。成员姓名统一使用「张三、李四、王五……」等化名；生成逻辑是「每位成员先有一个兴趣原型，再随机偏爱 2 个标签」，让数据保留可解释的结构，而不是纯随机噪声；
 - 生成脚本固定随机种子 `20261210`，重复运行结果完全一致：
 
 ```bash
@@ -132,22 +132,102 @@ $$
 
 ## 7. 本地运行
 
+### 7.1 准备环境
+
+- Python **3.11 及以上**（本项目在 Python 3.13 下测试通过）
+- Git（用来克隆仓库；也可以直接下载 ZIP 解压）
+- 不需要数据库、不需要 API Key、不需要联网取数，数据都在 `data/` 里
+
+### 7.2 安装与启动
+
+**第 1 步：获取代码**
+
 ```bash
 git clone https://github.com/ydl-creater/board-game-product.git
 cd board-game-product
+```
+
+如果已经下载了项目文件夹，直接 `cd` 到该文件夹即可。
+
+**第 2 步：创建虚拟环境**
+
+```bash
 python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-# source .venv/bin/activate
+```
+
+Windows 如果 `python` 命令不存在，可以改用 `py -3.13 -m venv .venv`。
+
+**第 3 步：激活虚拟环境**
+
+Windows PowerShell：
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+Windows CMD：
+
+```bat
+.venv\Scripts\activate.bat
+```
+
+macOS / Linux：
+
+```bash
+source .venv/bin/activate
+```
+
+如果 PowerShell 提示「禁止运行脚本」，可以不激活，后面直接用 `.venv\Scripts\python.exe` 执行命令；或者只对当前用户放开：
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+**第 4 步：安装依赖**
+
+```bash
 pip install -r requirements.txt
+```
+
+**第 5 步：启动应用**
+
+```bash
 streamlit run app.py
 ```
 
-浏览器打开终端提示的地址（通常是 `http://localhost:8501`）。
+如果没有激活虚拟环境，Windows 可以这样启动：
+
+```powershell
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+**第 6 步：打开浏览器**
+
+终端会输出类似：
+
+```text
+Local URL: http://localhost:8501
+```
+
+浏览器打开 `http://localhost:8501` 即可。停止应用回到终端按 `Ctrl+C`。
+
+如果 8501 端口被占用：
+
+```bash
+streamlit run app.py --server.port 8502
+```
 
 > 中文字体已内置为 `assets/fonts/NotoSansSC-subset.otf`（约 0.5 MB 的子集），
 > Streamlit Cloud 的 Linux 环境也能正常显示图表中文，无需额外安装系统字体。
+
+### 7.3 可选：重新生成数据与图表
+
+```bash
+python scripts/build_dataset.py   # 按固定种子重新生成 5 个 CSV
+python scripts/export_figures.py  # 重新导出 docs/figures/ 下的 README 图表
+```
+
+这两步不是运行应用的必需步骤；只有修改了数据生成逻辑或图表样式时才需要执行。
 
 ## 8. 使用说明
 
@@ -157,7 +237,7 @@ streamlit run app.py
 
 1. 按上一节启动应用，浏览器打开 `http://localhost:8501`；
 2. 左侧栏最上方是 8 个页面导航，默认进入「项目概览」；
-3. 导航下方的「当前体验身份」默认是 **杨岱霖 · 重策党**，可以切换成其他 27 位成员，或选择 **访客（自定义兴趣）**；
+3. 导航下方的「当前体验身份」默认是 **张三 · 重策党**，可以切换成其他 27 位成员，或选择 **访客（自定义兴趣）**；
 4. 侧边栏底部会显示当前数据规模（68 款桌游、28 位成员、311 条兴趣、12 场活动）。
 
 > 应用里的成员、兴趣、签到都是模拟数据；「兴趣录入」页新加的记录只保存在当前浏览器会话中，**不会改写仓库里的 CSV**。刷新或重启后回到原始数据。
@@ -169,7 +249,7 @@ streamlit run app.py
 | 步骤 | 操作 | 要观察什么 |
 | --- | --- | --- |
 | 1 | 打开「项目概览」 | 社团规模、12 周活动趋势、最热门的桌游 |
-| 2 | 切到「兴趣画像」，身份选 `杨岱霖 · 重策党` | 雷达图里实线（个人）和虚线（社团平均）的差异 |
+| 2 | 切到「兴趣画像」，身份选 `张三 · 重策党` | 雷达图里实线（个人）和虚线（社团平均）的差异 |
 | 3 | 打开「同好匹配」 | Top-3 同好卡、相似度矩阵、PCA 关系网络 |
 | 4 | 打开「智能推荐」 | Top-8 推荐、每条的推荐理由、新人第一桌游 |
 | 5 | 回到「兴趣录入」，搜索并加入 2 款没玩过的游戏 | 提交后画像、同好排序、推荐会立即重算 |
@@ -268,7 +348,7 @@ streamlit run app.py
 
 **新成员 / 招新现场**
 
-1. 身份选 `访客` 或 `M26 彭宇轩 · 新人`；
+1. 身份选 `访客` 或 `M26 郭二八 · 新人`；
 2. 在「兴趣录入」选 3–5 款看着顺眼的游戏；
 3. 看「兴趣画像」的标签，确认画像是否符合自我认知；
 4. 看「同好匹配」找 2–3 位可以请教的学长学姐；
