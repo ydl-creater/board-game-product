@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""桌游同好局 · 高校棋牌社桌游兴趣画像与同好匹配平台
+"""游人聚 · 高校棋牌社桌游兴趣画像与同好匹配平台
 
 运行：
     streamlit run app.py
@@ -33,7 +33,7 @@ from boardgame.data import Dataset, build_live_dataset, load_dataset
 from boardgame import cloud, store
 
 st.set_page_config(
-    page_title="桌游同好局 · 兴趣画像与同好匹配",
+    page_title="游人聚 · 兴趣画像与同好匹配",
     page_icon="🎲",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -227,7 +227,7 @@ with st.sidebar:
         <div class="brand">
           <div class="brand-mark">♟</div>
           <div>
-            <div class="brand-name">桌游同好局</div>
+            <div class="brand-name">游人聚</div>
             <div class="brand-sub">TABLE MEET · 兴趣画像工作台</div>
           </div>
         </div>
@@ -347,7 +347,7 @@ def taste_words(p) -> str:
 # ---------------------------------------------------------------------------
 def page_overview() -> None:
     hero(
-        "桌游同好局",
+        "游人聚",
         f"{CLUB_NAME}的桌游兴趣画像与同好匹配工作台：把「成员兴趣」「桌游信息」「同好关系」"
         "整合成一张可读、可查、可解释的图。",
         ["活动前兴趣录入", "兴趣画像", "余弦相似度匹配", "内容推荐", "可视化选品"],

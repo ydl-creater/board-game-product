@@ -17,7 +17,7 @@ ASSET_DIR = ROOT / "assets"
 FONT_DIR = ASSET_DIR / "fonts"
 
 CLUB_NAME = "高校棋牌社"
-APP_NAME = "桌游同好局"
+APP_NAME = "游人聚"
 APP_SUBTITLE = "桌游兴趣画像 · 同好匹配 · 新人引导"
 REPO_URL = "https://github.com/ydl-creater/board-game-product"
 
