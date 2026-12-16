@@ -70,8 +70,8 @@ h3 { font-size: 1.08rem !important; }
   color: #fff; display: flex; align-items: center; justify-content: center;
   font-size: 1.35rem; box-shadow: 0 6px 18px rgba(47,111,106,.25);
 }
-.brand-name { font-family: 'Noto Serif SC', serif; font-size: 1.18rem; font-weight: 700; }
-.brand-sub { color: var(--muted); font-size: .72rem; letter-spacing: .08em; }
+.brand-name { font-family: 'Noto Serif SC', serif; font-size: 1.18rem; font-weight: 700; line-height: 1.45; }
+.brand-sub { color: var(--muted); font-size: .72rem; letter-spacing: .08em; line-height: 1.75; margin-top: .15rem; display: block; }
 
 .hero {
   border-radius: 18px; padding: 1.6rem 1.8rem 1.4rem 1.8rem;
@@ -83,8 +83,8 @@ h3 { font-size: 1.08rem !important; }
   box-shadow: 0 10px 26px rgba(34,48,47,.05);
   margin-bottom: 1.1rem;
 }
-.hero h1 { margin: 0 0 .3rem 0 !important; }
-.hero p { color: var(--muted); margin: 0; font-size: .95rem; }
+.hero h1 { margin: 0 0 .45rem 0 !important; line-height: 1.45 !important; }
+.hero p { color: var(--muted); margin: 0; font-size: .95rem; line-height: 1.85; }
 .hero .tag {
   display: inline-block; margin: .75rem .35rem 0 0; padding: .2rem .6rem;
   border-radius: 999px; font-size: .74rem; color: var(--primary);
@@ -374,11 +374,27 @@ def page_overview() -> None:
                        "这里会出现每周参与趋势。" if live_mode() else "暂无活动数据。")
         else:
             show_fig(activity_trend(trend))
-            st.caption("签到人数反映实际到场；第 1 周迎新与赛季中段积分赛通常是高峰。")
+            st.markdown(
+                """
+**数据特征与整体趋势**：12 场活动共 129 人次签到，单场 8–15 人，均值约 10.8 人；折线围绕 10–11 人波动，没有持续上升或下滑，说明社团基本盘稳定。波动主要受主题影响：推理推新夜（第 6 周，15 人）、自然主题周（第 10 周，14 人）、新人友好场（第 8 周，13 人）高于均值；迎新专场/常规重开局多落在 8–10 人。
+
+**结论**：出勤峰值更容易出现在“有新鲜感 + 上手门槛可控”的主题场；只靠老局重复，拉新和回流都有限。
+
+**活动举办建议**：每月固定 1 场“新人友好/轻策”保基本盘、1 场“推新或主题夜”冲人气；报名页提前标注复杂度、时长和人数（可直接用本项目录入页）；按 12–16 人备桌，至少 2 桌轻策/派对 + 1 桌中重策，避免新人到了没位置或只剩重策局。
+"""
+            )
     with right:
         st.subheader("桌游热度排行")
         show_fig(popularity_bar(popularity_table(ds), top=12))
-        st.caption("热度把「兴趣加权」和「活动出场」放在一起看：既反映想玩，也反映真玩。")
+        st.markdown(
+                """
+**数据特征与整体趋势**：热度 = 兴趣加权 + 2×活动出场。Top 区间同时有中轻策略（卡卡颂 2.9/90 分钟、拼布艺术 1.8/40 分钟）、中重策略（七大奇迹 3.9、冷战热斗 3.6）和派对社交（阿瓦隆、一夜狼人杀、炸弹猫），说明偏好分层明显；也有 UNO、重塑火星这类“兴趣在但出场为 0”的潜在缺口。
+
+**结论**：高热度且已出场的游戏是“想玩也真玩”的确定项；高兴趣低出场的游戏适合先试开，再决定是否长期购入。
+
+**购入与排桌建议**：A 常备优先（覆盖 3–5 人、上手快）：卡卡颂、拼布艺术、得分沙拉、阿瓦隆；B 活动主力（兼顾策略感与人数）：七大奇迹、璀璨宝石、骆驼大赛；C 试购观察：UNO/重塑火星先借用或单次试开，确认成局率后再买。重策（>3.5、120 分钟）每场最多 1 桌，并配 1 款 30 分钟内轻游戏做开场/收尾。
+"""
+            )
 
     st.write("")
     c1, c2, c3 = st.columns([1.0, 1.0, 1.15])

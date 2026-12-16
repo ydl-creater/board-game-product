@@ -622,7 +622,78 @@ streamlit run app.py
 
 一句话总结：**只想让人看/一起录 → 发 `Network URL`；想让对方自己独立使用 → 装环境克隆仓库；想长期给别人用 → 部署加云同步。**
 
-## 9. 目录结构
+## 9. AI 专家小队（OpenCode Agent 配置）
+
+> 借鉴课程 week15「stock-analysis 多智能体团队」的做法，本项目把「活动举办建议 + 桌游购入建议」
+> 做成一支**真正的 OpenCode Agent 小队**——不是应用内页面，也不是只写在 README 里的角色设定，
+> 而是 `.opencode/agents/` 下可被 OpenCode 发现、委派、执行的 Agent 文件。
+
+### 9.1 组织架构
+
+```text
+              你（用户）
+                ↕ 唯一直接对话（primary）
+   boardgame-advisor/chief-advisor 首席顾问 ←— 编排中枢
+     ↙ 委派（自包含任务说明）        ↘ 委派（独立子会话，可并行）
+ data-analyst       event-planner      purchase-advisor
+ 数据分析师          活动策划师           桌游购入顾问
+     ↘ 瘦摘要回报（关键数字 + 文件路径） ↙
+        首席汇总 → report-writer 拼装 → risk-reviewer 审查 → 交付
+```
+
+五条与 week15 一致的规则：
+
+| 规则 | 在本项目的落法 |
+|---|---|
+| ID = 文件路径 | `.opencode/agents/boardgame-advisor/data-analyst.md` → ID `boardgame-advisor/data-analyst` |
+| description 决定委派 | 每个成员的 `description` 写清「什么时候该找它」，否则首席不会派 |
+| subagent = 独立子会话 | 子代理看不到你和首席的对话；委派说明必须自带数据模式、输出路径、关键数字 |
+| permissions 最后匹配者赢 | 宽规则在前、例外在后；首席 `edit`/`shell` 全禁，只能调动自家团队 |
+| 名单写在首席文件里 | 能调谁由 `chief-advisor.md` 正文的「你的团队」表决定，加成员只改这一处 |
+
+### 9.2 成员一览
+
+| Agent ID | 模式 | 职责 |
+|---|---|---|
+| `boardgame-advisor/chief-advisor` | primary | 确认需求 → 委派 → 汇总 → 交付；自己不取数、不写文件 |
+| `boardgame-advisor/data-analyst` | subagent | 跑 `scripts/analyze_data.py`，产出数据摘要片段（趋势/热度/标签/评测） |
+| `boardgame-advisor/event-planner` | subagent | 按「特征趋势 → 结论 → 活动建议」写活动片段 |
+| `boardgame-advisor/purchase-advisor` | subagent | 按同结构写 A 常备 / B 主力 / C 试购的购入片段 |
+| `boardgame-advisor/report-writer` | subagent | 只拼装不重算，跑 `scripts/build_advice_report.py` |
+| `boardgame-advisor/risk-reviewer` | subagent | 只读审查数据引用、措辞、风险提示与免责声明 |
+
+### 9.3 怎么用
+
+1. 在项目根目录打开 OpenCode（Agent 从当前目录向上发现，务必在仓库根启动）。
+2. 按 **Shift+Tab** 循环切换，直到左下角显示 `boardgame-advisor/chief-advisor`；
+   也可以 `Ctrl+X` 再按 `A` 从列表里直接选。保存文件后一般会自动热重载，
+   不生效就执行 `opencode reload` 或输入 `/reload`。
+3. 对首席说一句话，例如：
+   `基于 demo 演示数据，给出活动举办与桌游购入建议，直接开始，不用问我`
+4. 首席会先复述计划请你确认（除非你已说「直接开始」），然后依次委派数据分析师、
+   并行委派两位建议专员，再拼装、审查，最后交付 `reports/boardgame-advisor/report.md`。
+
+不依赖模型的自检：
+
+```powershell
+opencode debug agents    # 应列出 6 个 boardgame-advisor/* 成员
+.venv\Scripts\python.exe scripts/analyze_data.py --mode demo --out reports/boardgame-advisor/sections/data.md
+```
+
+### 9.4 与 week15 的对应关系
+
+| week15 stock-analysis | 本项目 boardgame-advisor |
+|---|---|
+| `chief-analyst` 首席 | `chief-advisor` 首席顾问 |
+| `tech/value/news-analyst` 三维分析 | `data-analyst` + `event-planner` + `purchase-advisor` 三维建议 |
+| `report-writer` 拼 HTML | `report-writer` 拼单文件 Markdown |
+| `risk-reviewer` 风控审查 | `risk-reviewer` 风控审查 |
+| Tushare 取数 | 项目自带 `boardgame/data.py` + `scripts/analyze_data.py` |
+| 投资评级（禁止投资建议措辞） | 活动/购入讨论建议（禁止跨模式混用、禁止编数字） |
+
+> 报告产出目录 `reports/` 已加入 `.gitignore`——Agent 跑出来的片段和报告是**生成物**，不进版本库。
+
+## 10. 目录结构
 
 ```text
 board-game-product/
@@ -636,11 +707,16 @@ board-game-product/
 │  └─ charts.py               # 全部 matplotlib 图表
 ├─ scripts/
 │  ├─ build_dataset.py        # 固定种子生成演示数据
-│  └─ export_figures.py       # 导出 README / 报告用图
+│  ├─ export_figures.py       # 导出 README / 报告用图
+│  ├─ analyze_data.py         # Agent 数据分析师取数脚本（demo/live 同口径）
+│  └─ build_advice_report.py  # Agent 报告拼装脚本（只拼装不重算）
 ├─ data/                      # 5 个演示 CSV（只读）
 │  └─ live/                   # 实操库 live.sqlite3（运行时生成，不入库）
 ├─ assets/fonts/              # 中文字体子集
 ├─ docs/figures/              # README 图表
+├─ reports/                   # Agent 生成的片段与报告（不入库）
+├─ .opencode/agents/
+│  └─ boardgame-advisor/      # 6 个 Agent 角色文件（首席 + 5 名专员）
 ├─ .streamlit/
 │  └─ secrets.toml.example    # 云同步配置模板（真实 secrets.toml 不入库）
 ├─ requirements.txt
@@ -648,7 +724,7 @@ board-game-product/
 └─ README.md
 ```
 
-## 10. 设计取舍
+## 11. 设计取舍
 
 - **只用 matplotlib**：与课程 W6 / W11 / W13 的方法保持一致，图表函数集中管理，方便复用到报告；
 - **不引入向量数据库 / 深度学习**：68 款游戏、28 位成员的规模下，余弦相似度足够可解释，也便于现场讲清每一步；
@@ -657,7 +733,7 @@ board-game-product/
 - **模拟数据而非真实问卷**：课程项目拿不到完整真实数据，因此明确标注模拟，并把生成逻辑写进脚本，保证可复现；
 - **评估不粉饰**：同时报告内容推荐与热度榜，并写清数据规模、测试集大小带来的局限。
 
-## 11. 后续可以做什么
+## 12. 后续可以做什么
 
 1. 用真实活动签到与问卷替换模拟数据，做 A/B 或前后对照（现在可以直接在实操模式积累）；
 2. 引入隐式反馈（到场、复玩、停留时长），把「兴趣程度」从显式评分扩展为混合信号；

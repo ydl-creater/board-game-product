@@ -41,10 +41,11 @@ def _style(ax, grid_axis: str | None = "y", grid: bool = True) -> None:
 
 
 def _title(ax, text: str, sub: str | None = None) -> None:
-    ax.set_title(text, loc="left", fontsize=12.5, color=INK, fontweight="bold", pad=12)
+    # 主标题抬高；副标题贴着坐标区上方，二者之间留出明确空隙，避免中文重叠
+    ax.set_title(text, loc="left", fontsize=12.5, color=INK, fontweight="bold", pad=30)
     if sub:
-        ax.text(0.0, 1.02, sub, transform=ax.transAxes, fontsize=9,
-                color=MUTED, ha="left", va="bottom")
+        ax.text(0.0, 1.01, sub, transform=ax.transAxes, fontsize=9,
+                color=MUTED, ha="left", va="bottom", linespacing=1.8)
 
 
 def empty_figure(message: str = "暂无数据") -> plt.Figure:
@@ -64,15 +65,13 @@ def activity_trend(trend: pd.DataFrame) -> plt.Figure:
             marker="o", markersize=5, markerfacecolor="white",
             markeredgewidth=1.6, label="每场签到人数", zorder=3)
     ax.fill_between(x, trend["attendance"], color=PRIMARY, alpha=0.10, zorder=1)
-    ax.plot(x, trend["rolling"], color=ACCENT, linewidth=1.6, linestyle="--",
-            label="3 周移动平均", zorder=2)
 
     ax.set_xticks(x)
     ax.set_xticklabels([f"W{w}" for w in trend["week_no"]], fontsize=9)
     ax.set_ylim(0, max(trend["attendance"].max() * 1.28, 5))
     ax.set_ylabel("签到人数", color=MUTED, fontsize=9)
     _style(ax)
-    _title(ax, "活动参与趋势", "秋季学期 12 场线下活动")
+    _title(ax, "活动参与趋势")
     ax.legend(frameon=False, fontsize=9, loc="upper left")
 
     peak = int(np.argmax(trend["attendance"].values))
@@ -99,7 +98,7 @@ def popularity_bar(df: pd.DataFrame, top: int = 12) -> plt.Figure:
     ax.set_xlim(0, max(values) * 1.14)
     ax.set_xlabel("热度 = 兴趣加权 + 2 × 活动出场", color=MUTED, fontsize=9)
     _style(ax, grid_axis="x")
-    _title(ax, "桌游热度排行 Top 12", "组织者选品的第一张参考图")
+    _title(ax, "桌游热度排行 Top 12")
     fig.tight_layout()
     return fig
 
