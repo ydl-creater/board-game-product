@@ -318,37 +318,85 @@ def reco_bar(reco: pd.DataFrame, me: str = "我") -> plt.Figure:
 # ---------------------------------------------------------------------------
 # 桌游百科
 # ---------------------------------------------------------------------------
+def _label_every_game(ax: plt.Axes, games: pd.DataFrame,
+                      fontsize: float = 8.5) -> None:
+    """给图中每个气泡标注桌游名，贪心挑选不重叠的偏移位置。
+
+    之前只标 5 款代表桌游；这里按题目要求把全部名称填进图里。画布放大后
+    有足够空间，配合半透明底色与多方向偏移，尽量保证每个名字都可读。
+    """
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    ax_box = ax.get_window_extent(renderer=renderer)
+
+    # 候选偏移（points）：先近距离、再远距离，优先不遮挡相邻气泡
+    offsets = [
+        (7, 3), (7, -12), (-7, 3), (-7, -12),
+        (0, 13), (0, -17), (14, 0), (-14, 0),
+        (13, 10), (-13, 10), (13, -16), (-13, -16),
+        (22, 19), (-22, 19), (22, -24), (-22, -24),
+    ]
+    box_style = dict(boxstyle="round,pad=0.12", facecolor=PAPER,
+                     edgecolor="none", alpha=0.82)
+
+    def add(row: pd.Series, dx: int, dy: int):
+        return ax.annotate(
+            row["name_cn"], (row["weight"], row["rating"]),
+            xytext=(dx, dy), textcoords="offset points", fontsize=fontsize,
+            color=INK, zorder=6, bbox=box_style, annotation_clip=False,
+        )
+
+    placed = []
+    # 评分高的先占位，保证重点桌游的标签最完整
+    for idx in games.sort_values("rating", ascending=False).index:
+        row = games.loc[idx]
+        chosen = None
+        for dx, dy in offsets:
+            ann = add(row, dx, dy)
+            bb = ann.get_window_extent(renderer=renderer)
+            inside = (ax_box.x0 + 1 <= bb.x0 and bb.x1 <= ax_box.x1 - 1
+                      and ax_box.y0 + 1 <= bb.y0 and bb.y1 <= ax_box.y1 - 1)
+            clash = any(
+                not (bb.x1 < o.x0 - 2 or o.x1 < bb.x0 - 2
+                     or bb.y1 < o.y0 - 1 or o.y1 < bb.y0 - 1)
+                for o in placed
+            )
+            if inside and not clash:
+                placed.append(bb)
+                chosen = ann
+                break
+            ann.remove()
+        if chosen is None:
+            # 兜底：仍放在气泡右侧，允许极少量重叠，保证一个都不少
+            fallback = add(row, 9, 2)
+            placed.append(fallback.get_window_extent(renderer=renderer))
+
+
 def bubble(games: pd.DataFrame) -> plt.Figure:
-    fig, ax = plt.subplots(figsize=(8.4, 4.8))
+    # 画布明显放大（原 8.4×4.8），高度增加以容纳全部桌游名称
+    fig, ax = plt.subplots(figsize=(13, 11), dpi=100)
     cats = games["category_list"].map(lambda x: x[0] if x else "其他")
     top_cats = [c for c, _ in Counter(cats).most_common(6)]
     color_map = {c: PALETTE[i % len(PALETTE)] for i, c in enumerate(top_cats)}
     colors = [color_map.get(c, "#b9c6c2") for c in cats]
 
-    sizes = 18 + games["play_time"].clip(10, 180) * 1.1
+    sizes = 24 + games["play_time"].clip(10, 180) * 1.3
     ax.scatter(games["weight"], games["rating"], s=sizes, c=colors,
                alpha=0.62, edgecolors="white", linewidths=0.7)
-    ax.set_xlabel("复杂度权重（1 = 轻松，5 = 极重）", color=MUTED, fontsize=9)
-    ax.set_ylabel("玩家评分（近似 BGG）", color=MUTED, fontsize=9)
-    ax.set_xlim(0.8, 4.8)
+    ax.set_xlabel("复杂度权重（1 = 轻松，5 = 极重）", color=MUTED, fontsize=10.5)
+    ax.set_ylabel("玩家评分（近似 BGG）", color=MUTED, fontsize=10.5)
+    ax.set_xlim(0.5, 5.5)
+    ax.set_ylim(games["rating"].min() - 0.5, games["rating"].max() + 0.6)
     _style(ax, grid_axis="both")
-    _title(ax, "复杂度 × 口碑 × 时长", "气泡大小 = 单局时长，颜色 = 首个类型标签")
+    ax.tick_params(labelsize=10)
+    _title(ax, f"桌游百科 · 复杂度 × 口碑 × 时长（全部 {len(games)} 款）",
+           "气泡大小 = 单局时长，颜色 = 首个类型标签；每个气泡标注桌游名称")
 
-    # 标注 5 款代表性桌游，避免全图文字拥挤
-    marks = games.assign(score=games["rating"] - games["weight"] * 0.3)
-    marks = pd.concat([
-        marks.nlargest(2, "rating"),
-        marks.nlargest(1, "weight"),
-        marks.nsmallest(1, "weight"),
-        marks.nlargest(1, "play_time"),
-    ]).drop_duplicates(subset=["game_id"])
-    for _, r in marks.iterrows():
-        ax.annotate(r["name_cn"], (r["weight"], r["rating"]),
-                    xytext=(6, 5), textcoords="offset points", fontsize=8.5,
-                    color=INK)
+    _label_every_game(ax, games)
     handles = [Patch(facecolor=color_map[c], label=c) for c in top_cats]
-    ax.legend(handles=handles, loc="lower right", frameon=False, fontsize=8,
-              ncol=2, title="类型（首个标签）", title_fontsize=8)
+    ax.legend(handles=handles, loc="lower right", frameon=False, fontsize=9,
+              ncol=2, title="类型（首个标签）", title_fontsize=9)
     fig.tight_layout()
     return fig
 
