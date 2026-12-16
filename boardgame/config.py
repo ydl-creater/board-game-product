@@ -21,6 +21,11 @@ APP_NAME = "游人聚"
 APP_SUBTITLE = "桌游兴趣画像 · 同好匹配 · 新人引导"
 REPO_URL = "https://github.com/ydl-creater/board-game-product"
 
+# 离线评估固定使用首批演示桌游（BG001–BG068）。此后加入的桌游属于目录扩充，
+# 没有演示兴趣记录，不参与 P@5 / R@5 / NDCG@5 的留出法评估，避免已发布指标
+# 因目录扩充而变化。scripts/build_dataset.py 的 CATALOG_ONLY_FROM 与此保持一致。
+DEMO_CATALOG_LIMIT = "BG069"
+
 # 配色：低饱和的墨绿 + 陶土橙，适合长时间阅读
 INK = "#22302f"
 MUTED = "#6b7c7a"
