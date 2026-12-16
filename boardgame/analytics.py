@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .config import DEMO_CATALOG_LIMIT
-from .data import Dataset
+from .data import Dataset, build_dataset
 
 
 @dataclass
@@ -319,10 +319,15 @@ def evaluate_recommender(ds: Dataset, holdout: int = 5) -> EvalResult:
     - NDCG@5：DCG / IDCG，命中越靠前越高
     同时计算“热度榜”基线的同样指标，用于说明内容推荐是否真的更好。
     """
-    # 离线评估固定使用首批 68 款演示桌游；目录扩充条目不参与，保证已发布的
-    # P@5 / R@5 / NDCG@5 基线不因新增桌游而变化。
-    demo_pop = ds.popularity[ds.popularity.index < DEMO_CATALOG_LIMIT]
-    pop_rank = demo_pop.sort_values(ascending=False).index.tolist()
+    # 离线评估固定使用首批 68 款演示桌游。这里重建一个只含演示目录的视图，
+    # 让标签词表、相似度矩阵与候选顺序都与目录扩充前完全一致，保证已发布的
+    # P@5 / R@5 / NDCG@5 不因清单变动而漂移。
+    demo_games = ds.games[ds.games.index < DEMO_CATALOG_LIMIT]
+    if len(demo_games) < len(ds.games):
+        ds = build_dataset(
+            demo_games, ds.members, ds.interests, ds.activities, ds.checkins,
+        )
+    pop_rank = ds.popularity.sort_values(ascending=False).index.tolist()
     rows = []
 
     for mid, recs in ds.interests.groupby("member_id"):
@@ -345,7 +350,6 @@ def evaluate_recommender(ds: Dataset, holdout: int = 5) -> EvalResult:
         order = [
             gid for gid in np.argsort(scores)[::-1]
             if ds.game_ids[gid] not in played
-            and ds.game_ids[gid] < DEMO_CATALOG_LIMIT
         ][:5]
         top5 = [ds.game_ids[i] for i in order]
 
