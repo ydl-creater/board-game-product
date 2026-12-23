@@ -524,5 +524,15 @@ def eval_bars(summary: pd.DataFrame, targets: dict[str, float]) -> plt.Figure:
     ax.legend(frameon=False, fontsize=9, loc="upper right")
     fig.tight_layout()
     return fig
-
-
+def similarity_hist(sims: np.ndarray, title: str = "成员两两相似度分布") -> plt.Figure:
+    fig, ax = plt.subplots(figsize=(6.2, 3.3))
+    ax.hist(sims, bins=32, color=PRIMARY_LIGHT, edgecolor="white", alpha=0.9)
+    ax.axvline(float(np.mean(sims)), color=ACCENT, linestyle="--", linewidth=1.4)
+    ax.text(float(np.mean(sims)), ax.get_ylim()[1] * 0.9,
+            f" 均值 {np.mean(sims):.2f}", color=ACCENT, fontsize=8.5)
+    ax.set_xlabel("余弦相似度", color=MUTED, fontsize=9)
+    ax.set_ylabel("成员对数量", color=MUTED, fontsize=9)
+    _style(ax)
+    _title(ax, title, "对角线已排除")
+    fig.tight_layout()
+    return fig
