@@ -498,8 +498,8 @@ def eval_bars(summary: pd.DataFrame, targets: dict[str, float]) -> plt.Figure:
     fig, ax = plt.subplots(figsize=(7.8, 4.2))
     b1 = ax.bar(x - width / 2, summary["内容推荐"], width,
                 label="内容推荐（本项目）", color=PRIMARY, alpha=0.9)
-    b2 = ax.bar(x + width / 2, summary["热度基准"], width,
-                label="热度基准（只推热门）", color="#c9d6d3", edgecolor="white")
+    b2 = ax.bar(x + width / 2, summary["热度榜基线"], width,
+                label="热度榜基线（只推热门）", color="#c9d6d3", edgecolor="white")
 
     for bars in (b1, b2):
         for bar in bars:
@@ -520,7 +520,7 @@ def eval_bars(summary: pd.DataFrame, targets: dict[str, float]) -> plt.Figure:
     ax.set_ylim(0, max(0.75, summary.to_numpy().max() * 1.32))
     ax.set_ylabel("得分（0~1，越高越好）", color=MUTED, fontsize=9)
     _style(ax)
-    _title(ax, "离线评估：内容推荐 vs 热度基准", "时间留出法 · 测试集为每位成员最近 5 条兴趣")
+    _title(ax, "离线评估：内容推荐 vs 热度榜基线", "时间留出法 · 测试集为每位成员最近 5 条兴趣")
     ax.legend(frameon=False, fontsize=9, loc="upper right")
     fig.tight_layout()
     return fig

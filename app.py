@@ -1034,7 +1034,7 @@ def page_eval() -> None:
         "效果评估",
         "用时间留出法离线评估推荐效果：每位成员最近 5 条兴趣做测试集，其余做训练集。"
         + ("当前评估的是实操库数据。" if live_mode() else "当前评估的是课程演示数据。"),
-        ["前五命中率 ≥ 0.4", "前五覆盖率 ≥ 0.3", "前五排序分 ≥ 0.35", "对比热度基准"],
+        ["前五命中率 ≥ 0.4", "前五覆盖率 ≥ 0.3", "前五排序分 ≥ 0.35", "对比热度榜基线"],
     )
     ev = get_eval(st.session_state.data_mode, st.session_state.live_version,
                   store.fingerprint() if live_mode() else "demo", 5)
@@ -1064,7 +1064,7 @@ def page_eval() -> None:
     c3.metric("排序分@5（NDCG@5）", f"{s.loc['NDCG@5', '内容推荐']:.3f}",
               delta=f"{s.loc['NDCG@5', '内容推荐'] - targets['NDCG@5']:+.3f} vs 目标 0.35")
     c4.metric("有效评估成员", len(ev.per_user))
-    c5.metric("相对热度基准提升", f"{(s.loc['P@5', '内容推荐'] / max(s.loc['P@5', '热度基准'], 1e-9) - 1):+.0%}")
+    c5.metric("相对热度榜基线提升", f"{(s.loc['P@5', '内容推荐'] / max(s.loc['P@5', '热度榜基线'], 1e-9) - 1):+.0%}")
 
     st.write("")
     left, right = st.columns([1.25, 1.0], gap="large")
@@ -1096,7 +1096,7 @@ def page_eval() -> None:
     metric_table = metric_table.rename_axis("指标")
     st.dataframe(
         metric_table.style.format({
-            "内容推荐": "{:.3f}", "热度基准": "{:.3f}", "目标值": "{:.3f}",
+            "内容推荐": "{:.3f}", "热度榜基线": "{:.3f}", "目标值": "{:.3f}",
         }),
         width="stretch",
     )
@@ -1105,7 +1105,7 @@ def page_eval() -> None:
     show = ev.per_user[["name", "archetype", "train_n", "test_n", "hits",
                         "P@5", "R@5", "NDCG@5", "base_hits"]].copy()
     show.columns = ["成员", "原型", "训练记录", "测试记录", "命中数",
-                    "命中率@5", "覆盖率@5", "排序分@5", "热度基准命中"]
+                    "命中率@5", "覆盖率@5", "排序分@5", "热度榜基线命中"]
     st.dataframe(show.sort_values("命中率@5", ascending=False).style.format(
         {"命中率@5": "{:.2f}", "覆盖率@5": "{:.2f}", "排序分@5": "{:.2f}"}
     ), hide_index=True, width="stretch", height=360)
