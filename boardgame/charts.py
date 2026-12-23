@@ -245,53 +245,121 @@ def similarity_heatmap(mat: np.ndarray, names: list[str], title: str) -> plt.Fig
     return fig
 
 
+
+
 def network(coords: np.ndarray, edges: list[tuple[int, int, float]],
             ids: list[str], ds, selected: str | None = None) -> plt.Figure:
-    fig, ax = plt.subplots(figsize=(7.4, 6.0))
+    n = len(ids)
+    fig, ax = plt.subplots(figsize=(9.5, 7.5))
     for i, j, w in edges:
+        alpha = float(max(0.08, min(0.85, (w - 0.35) * 1.1)))
         ax.plot([coords[i, 0], coords[j, 0]], [coords[i, 1], coords[j, 1]],
-                color=PRIMARY, alpha=float(max(0.08, (w - 0.4) * 0.9)),
-                linewidth=0.6 + (w - 0.4) * 4, zorder=1)
+                color=PRIMARY, alpha=alpha,
+                linewidth=0.6 + max(0.0, w - 0.35) * 4.5, zorder=1)
 
-    # 节点大小 = 兴趣记录数（至少 20）
+    # 节点大小 = 兴趣记录数
     sizes = []
     colors = []
     names = []
     for mid in ids:
         p = ds.member_interests(mid)
-        sizes.append(26 + len(p) * 5)
+        sizes.append(55 + len(p) * 5)
         colors.append(ARCHETYPE_COLORS.get(str(ds.members.loc[mid, "archetype"]), PRIMARY))
         names.append(str(ds.members.loc[mid, "name"]))
 
-    ax.scatter(coords[:, 0], coords[:, 1], s=sizes, c=colors, alpha=0.9,
-               edgecolors="white", linewidths=1.4, zorder=2)
-    for k, mid in enumerate(ids):
-        if mid == selected:
-            ax.scatter(coords[k, 0], coords[k, 1], s=sizes[k] * 2.1,
-                       facecolors="none", edgecolors=ACCENT, linewidths=2.2, zorder=3)
-            ax.annotate(names[k], (coords[k, 0], coords[k, 1]),
-                        xytext=(0, 13), textcoords="offset points",
-                        ha="center", fontsize=10, color=ACCENT, fontweight="bold")
-        elif mid in {ids[i] for i, _, _ in sorted(edges, key=lambda e: -e[2])[:4]}:
-            ax.annotate(names[k], (coords[k, 0], coords[k, 1]),
-                        xytext=(0, 10), textcoords="offset points",
-                        ha="center", fontsize=8.5, color=MUTED)
-    ax.set_xlim(coords[:, 0].min() - 0.25, coords[:, 0].max() + 0.25)
-    ax.set_ylim(coords[:, 1].min() - 0.25, coords[:, 1].max() + 0.25)
+    ax.scatter(coords[:, 0], coords[:, 1], s=sizes, c=colors, alpha=0.92,
+               edgecolors="white", linewidths=1.5, zorder=2)
+
+    # 高亮当前选中成员
+    if selected in ids:
+        k = ids.index(selected)
+        ax.scatter(coords[k, 0], coords[k, 1], s=sizes[k] * 2.0,
+                   facecolors="none", edgecolors=ACCENT, linewidths=2.4, zorder=3)
+
+    xpad = max((coords[:, 0].max() - coords[:, 0].min()) * 0.28, 0.35)
+    ypad = max((coords[:, 1].max() - coords[:, 1].min()) * 0.28, 0.35)
+    ax.set_xlim(coords[:, 0].min() - xpad, coords[:, 0].max() + xpad)
+    ax.set_ylim(coords[:, 1].min() - ypad, coords[:, 1].max() + ypad)
     ax.axis("off")
-    _title(ax, "同好关系网络", "PCA 二维投影 · 连线 = 相似度 ≥ 0.45 的 Top 3 同好")
+    _title(ax, "同好关系网络", f"仅展示兴趣最相近的 {n} 人 · PCA 二维投影 · 连线 = Top 3 同好")
     handles = [Line2D([0], [0], marker="o", color="none", label=k,
                       markerfacecolor=v, markersize=7)
                for k, v in ARCHETYPE_COLORS.items()]
     ax.legend(handles=handles, loc="lower right", frameon=False, fontsize=8,
               ncol=2, title="兴趣原型", title_fontsize=8.5)
     fig.tight_layout()
+
+    # 为所有节点标注姓名，使用贪心避让避免重叠（在 tight_layout 之后放置）
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    ax_box = ax.get_window_extent(renderer=renderer)
+    offsets = [
+        (7, 6), (7, -14), (-7, 6), (-7, -14),
+        (0, 13), (0, -19), (15, 0), (-15, 0),
+        (14, 12), (-14, 12), (14, -18), (-14, -18),
+        (22, 8), (-22, 8), (22, -16), (-22, -16),
+        (0, 26), (0, -30), (28, 20), (-28, 20),
+        (28, -24), (-28, -24), (36, 0), (-36, 0),
+    ]
+    placed = []
+    order = list(range(n))
+    if selected in ids:
+        si = ids.index(selected)
+        order.remove(si)
+        order = [si] + order
+
+    def _add_label(idx: int, dx: int, dy: int, fontsize: float, color: str, fontweight: str):
+        return ax.annotate(
+            names[idx], (coords[idx, 0], coords[idx, 1]),
+            xytext=(dx, dy), textcoords="offset points",
+            ha="center", fontsize=fontsize, color=color,
+            fontweight=fontweight, zorder=6,
+            bbox=dict(boxstyle="round,pad=0.18", facecolor=PAPER,
+                      edgecolor="none", alpha=0.88),
+            annotation_clip=False,
+        )
+
+    for k in order:
+        is_sel = (ids[k] == selected)
+        fs = 10.5 if is_sel else 8.5
+        color = ACCENT if is_sel else INK
+        fw = "bold" if is_sel else "normal"
+        chosen = None
+        for dx, dy in offsets:
+            ann = _add_label(k, dx, dy, fs, color, fw)
+            bb = ann.get_window_extent(renderer=renderer)
+            inside = (ax_box.x0 + 2 <= bb.x0 and bb.x1 <= ax_box.x1 - 2
+                      and ax_box.y0 + 2 <= bb.y0 and bb.y1 <= ax_box.y1 - 2)
+            clash = any(
+                not (bb.x1 < o.x0 - 2 or o.x1 < bb.x0 - 2
+                     or bb.y1 < o.y0 - 2 or o.y1 < bb.y0 - 2)
+                for o in placed
+            )
+            if inside and not clash:
+                placed.append(bb)
+                chosen = ann
+                break
+            ann.remove()
+        if chosen is None:
+            # 兜底：扩大偏移再试，保证名字一定显示
+            for dx, dy in [(34, 24), (-34, 24), (34, -28), (-34, -28), (0, 36), (0, -38), (42, 0), (-42, 0)]:
+                ann = _add_label(k, dx, dy, fs, color, fw)
+                bb = ann.get_window_extent(renderer=renderer)
+                clash = any(
+                    not (bb.x1 < o.x0 - 1 or o.x1 < bb.x0 - 1
+                         or bb.y1 < o.y0 - 1 or o.y1 < bb.y0 - 1)
+                    for o in placed
+                )
+                if not clash:
+                    placed.append(bb)
+                    chosen = ann
+                    break
+                ann.remove()
+            if chosen is None:
+                ann = _add_label(k, 8, 8, fs, color, fw)
+                placed.append(ann.get_window_extent(renderer=renderer))
+
     return fig
-
-
-# ---------------------------------------------------------------------------
-# 推荐
-# ---------------------------------------------------------------------------
 def reco_bar(reco: pd.DataFrame, me: str = "我") -> plt.Figure:
     data = reco.iloc[::-1]
     fig, ax = plt.subplots(figsize=(7.6, 4.8))

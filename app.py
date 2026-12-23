@@ -816,12 +816,19 @@ def page_match() -> None:
 
     st.write("")
     st.subheader("同好关系网络")
-    coords, ids_all = network_layout(ds)
-    edges = network_edges(ds, ids_all, top_k=3, threshold=0.45)
-    show_fig(network(coords, edges, ids_all, ds, selected=current_user))
-    st.caption("每个点是一位成员，颜色代表兴趣原型，点大小代表兴趣记录数；"
-               "连线表示相似度 ≥ 0.45 的 Top 3 同好。原型的聚簇清晰可见，"
-               "说明「兴趣向量」确实抓到了结构，而不是随机噪声。")
+    # 仅展示与当前用户兴趣最相近的 20 个人，避免全员网络拥挤重叠
+    if current_user == "GUEST":
+        net_ids = matches.head(20)["member_id"].tolist()
+        selected_for_net = None
+    else:
+        net_ids = [current_user] + matches.head(19)["member_id"].tolist()
+        selected_for_net = current_user
+    coords, ids_all = network_layout(ds, net_ids)
+    edges = network_edges(ds, ids_all, top_k=3, threshold=0.40)
+    show_fig(network(coords, edges, ids_all, ds, selected=selected_for_net))
+    st.caption(f"仅展示与当前身份兴趣最相近的 {len(ids_all)} 人。"
+               "每个圆点是一位成员，颜色代表兴趣原型，点大小反映兴趣记录数；"
+               "连线表示相似度 ≥ 0.40 的 Top 3 同好，名字已全部标注。")
 
     st.subheader("匹配依据明细")
     rows = []
