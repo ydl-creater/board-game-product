@@ -62,7 +62,11 @@ def setup_matplotlib() -> str:
         try:
             fm.fontManager.addfont(str(font_file))
             name = fm.FontProperties(fname=str(font_file)).get_name()
-            plt.rcParams["font.family"] = [name, "DejaVu Sans"]
+            # 后备字体用于成员昵称里的 emoji/特殊符号，避免方框豆腐块
+            plt.rcParams["font.family"] = [
+                name, "Segoe UI Emoji", "Segoe UI Symbol",
+                "Noto Color Emoji", "DejaVu Sans",
+            ]
             plt.rcParams["axes.unicode_minus"] = False
             return name
         except Exception:
@@ -70,7 +74,7 @@ def setup_matplotlib() -> str:
 
     plt.rcParams["font.sans-serif"] = [
         "Microsoft YaHei", "SimHei", "PingFang SC", "Noto Sans CJK SC",
-        "WenQuanYi Zen Hei", "DejaVu Sans",
+        "Segoe UI Emoji", "Segoe UI Symbol", "WenQuanYi Zen Hei", "DejaVu Sans",
     ]
     plt.rcParams["axes.unicode_minus"] = False
     return "system"
