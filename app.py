@@ -1034,7 +1034,7 @@ def page_eval() -> None:
         "效果评估",
         "用时间留出法离线评估推荐效果：每位成员最近 5 条兴趣做测试集，其余做训练集。"
         + ("当前评估的是实操库数据。" if live_mode() else "当前评估的是课程演示数据。"),
-        ["P@5 ≥ 0.4", "R@5 ≥ 0.3", "NDCG@5 ≥ 0.35", "对比热度榜基线"],
+        ["前五命中率 ≥ 0.4", "前五覆盖率 ≥ 0.3", "前五排序分 ≥ 0.35", "对比热度基准"],
     )
     ev = get_eval(st.session_state.data_mode, st.session_state.live_version,
                   store.fingerprint() if live_mode() else "demo", 5)
@@ -1053,25 +1053,27 @@ def page_eval() -> None:
             st.warning("有效评估样本不足。")
         return
     targets = {"P@5": 0.4, "R@5": 0.3, "NDCG@5": 0.35}
+    name_map = {"P@5": "命中率@5", "R@5": "覆盖率@5", "NDCG@5": "排序分@5"}
     s = ev.summary
 
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("P@5", f"{s.loc['P@5', '内容推荐']:.3f}",
-              delta=f"{s.loc['P@5', '内容推荐'] - targets['P@5']:+.3f} vs 目标")
-    c2.metric("R@5", f"{s.loc['R@5', '内容推荐']:.3f}",
-              delta=f"{s.loc['R@5', '内容推荐'] - targets['R@5']:+.3f} vs 目标")
-    c3.metric("NDCG@5", f"{s.loc['NDCG@5', '内容推荐']:.3f}",
-              delta=f"{s.loc['NDCG@5', '内容推荐'] - targets['NDCG@5']:+.3f} vs 目标")
+    c1.metric("命中率@5（P@5）", f"{s.loc['P@5', '内容推荐']:.3f}",
+              delta=f"{s.loc['P@5', '内容推荐'] - targets['P@5']:+.3f} vs 目标 0.40")
+    c2.metric("覆盖率@5（R@5）", f"{s.loc['R@5', '内容推荐']:.3f}",
+              delta=f"{s.loc['R@5', '内容推荐'] - targets['R@5']:+.3f} vs 目标 0.30")
+    c3.metric("排序分@5（NDCG@5）", f"{s.loc['NDCG@5', '内容推荐']:.3f}",
+              delta=f"{s.loc['NDCG@5', '内容推荐'] - targets['NDCG@5']:+.3f} vs 目标 0.35")
     c4.metric("有效评估成员", len(ev.per_user))
-    c5.metric("相对热度榜提升", f"{(s.loc['P@5', '内容推荐'] / max(s.loc['P@5', '热度榜基线'], 1e-9) - 1):+.0%}")
+    c5.metric("相对热度基准提升", f"{(s.loc['P@5', '内容推荐'] / max(s.loc['P@5', '热度基准'], 1e-9) - 1):+.0%}")
 
     st.write("")
     left, right = st.columns([1.25, 1.0], gap="large")
     with left:
         st.subheader("内容推荐 vs 热度榜")
         show_fig(eval_bars(s, targets))
-        st.caption("P@5 是「前 5 款里命中几款 / 5」，R@5 是「测试兴趣被覆盖的比例」，"
-                   "NDCG@5 还对命中位置加权——越靠前越值钱。")
+        st.caption("命中率@5（P@5）：前 5 条推荐里命中了几条。"
+                   "覆盖率@5（R@5）：命中的兴趣占测试集兴趣的比例。"
+                   "排序分@5（NDCG@5）：还看排序位置，命中排越前得分越高。")
     with right:
         st.subheader("相似度分布")
         ids = ds.member_ids
@@ -1086,13 +1088,15 @@ def page_eval() -> None:
 
     st.subheader("指标明细")
     metric_table = s.copy()
-    metric_table["目标值"] = [targets[i] for i in metric_table.index]
+    metric_table.index = [name_map.get(i, i) for i in metric_table.index]
+    metric_table["目标值"] = [targets[i] for i in s.index]
     metric_table["是否达标"] = np.where(
         metric_table["内容推荐"] >= metric_table["目标值"], "达标", "未达标"
     )
+    metric_table = metric_table.rename_axis("指标")
     st.dataframe(
         metric_table.style.format({
-            "内容推荐": "{:.3f}", "热度榜基线": "{:.3f}", "目标值": "{:.3f}",
+            "内容推荐": "{:.3f}", "热度基准": "{:.3f}", "目标值": "{:.3f}",
         }),
         width="stretch",
     )
@@ -1101,9 +1105,9 @@ def page_eval() -> None:
     show = ev.per_user[["name", "archetype", "train_n", "test_n", "hits",
                         "P@5", "R@5", "NDCG@5", "base_hits"]].copy()
     show.columns = ["成员", "原型", "训练记录", "测试记录", "命中数",
-                    "P@5", "R@5", "NDCG@5", "热度榜命中"]
-    st.dataframe(show.sort_values("P@5", ascending=False).style.format(
-        {"P@5": "{:.2f}", "R@5": "{:.2f}", "NDCG@5": "{:.2f}"}
+                    "命中率@5", "覆盖率@5", "排序分@5", "热度基准命中"]
+    st.dataframe(show.sort_values("命中率@5", ascending=False).style.format(
+        {"命中率@5": "{:.2f}", "覆盖率@5": "{:.2f}", "排序分@5": "{:.2f}"}
     ), hide_index=True, width="stretch", height=360)
 
     with st.expander("评估方法与局限（诚实说明）"):

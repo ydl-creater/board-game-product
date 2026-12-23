@@ -488,15 +488,18 @@ def histogram(values: pd.Series, bins: int, title: str, xlabel: str,
 # ---------------------------------------------------------------------------
 # 评估
 # ---------------------------------------------------------------------------
+
 def eval_bars(summary: pd.DataFrame, targets: dict[str, float]) -> plt.Figure:
-    metrics = list(summary.index)
+    name_map = {"P@5": "前五命中率", "R@5": "前五覆盖率", "NDCG@5": "前五排序分"}
+    raw_metrics = list(summary.index)
+    metrics = [name_map.get(m, m) for m in raw_metrics]
     x = np.arange(len(metrics))
     width = 0.34
-    fig, ax = plt.subplots(figsize=(7.6, 4.0))
+    fig, ax = plt.subplots(figsize=(7.8, 4.2))
     b1 = ax.bar(x - width / 2, summary["内容推荐"], width,
                 label="内容推荐（本项目）", color=PRIMARY, alpha=0.9)
-    b2 = ax.bar(x + width / 2, summary["热度榜基线"], width,
-                label="热度榜基线", color="#c9d6d3", edgecolor="white")
+    b2 = ax.bar(x + width / 2, summary["热度基准"], width,
+                label="热度基准（只推热门）", color="#c9d6d3", edgecolor="white")
 
     for bars in (b1, b2):
         for bar in bars:
@@ -504,7 +507,7 @@ def eval_bars(summary: pd.DataFrame, targets: dict[str, float]) -> plt.Figure:
                     bar.get_height() + 0.012,
                     f"{bar.get_height():.2f}", ha="center",
                     fontsize=8.5, color=MUTED)
-    for i, m in enumerate(metrics):
+    for i, m in enumerate(raw_metrics):
         t = targets.get(m)
         if t is None:
             continue
@@ -514,24 +517,12 @@ def eval_bars(summary: pd.DataFrame, targets: dict[str, float]) -> plt.Figure:
                 va="center")
     ax.set_xticks(x)
     ax.set_xticklabels(metrics, fontsize=10, color=INK)
-    ax.set_ylim(0, max(0.75, summary.to_numpy().max() * 1.25))
-    ax.set_ylabel("指标值", color=MUTED, fontsize=9)
+    ax.set_ylim(0, max(0.75, summary.to_numpy().max() * 1.32))
+    ax.set_ylabel("得分（0~1，越高越好）", color=MUTED, fontsize=9)
     _style(ax)
-    _title(ax, "离线评估：内容推荐 vs 热度榜", "时间留出法 · 测试集为每位成员最近 5 条兴趣")
+    _title(ax, "离线评估：内容推荐 vs 热度基准", "时间留出法 · 测试集为每位成员最近 5 条兴趣")
     ax.legend(frameon=False, fontsize=9, loc="upper right")
     fig.tight_layout()
     return fig
 
 
-def similarity_hist(sims: np.ndarray, title: str = "成员两两相似度分布") -> plt.Figure:
-    fig, ax = plt.subplots(figsize=(6.2, 3.3))
-    ax.hist(sims, bins=32, color=PRIMARY_LIGHT, edgecolor="white", alpha=0.9)
-    ax.axvline(float(np.mean(sims)), color=ACCENT, linestyle="--", linewidth=1.4)
-    ax.text(float(np.mean(sims)), ax.get_ylim()[1] * 0.9,
-            f" 均值 {np.mean(sims):.2f}", color=ACCENT, fontsize=8.5)
-    ax.set_xlabel("余弦相似度", color=MUTED, fontsize=9)
-    ax.set_ylabel("成员对数量", color=MUTED, fontsize=9)
-    _style(ax)
-    _title(ax, title, "对角线已排除")
-    fig.tight_layout()
-    return fig
